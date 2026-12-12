@@ -1,0 +1,64 @@
+#!/bin/sh /etc/rc.common
+# zram 交换（自备实现，2026-10-18；替代上游 zram-swap 包）
+#
+# 为什么不用上游 zram-swap：它的 DEPENDS 是
+#   @BUSYBOX_CONFIG_{MKSWAP,SWAPON,SWAPOFF,FEATURE_SWAPON_DISCARD,FEATURE_SWAPON_PRI}
+# 而本构建 BUSYBOX_CUSTOM=n → 这些符号在 Kconfig 里根本不存在（applet 集合由
+# BUSYBOX_DEFAULT_* 决定：实测 mkswap/swapon/swapoff 及其 -d/-p 全在），
+# scripts/package-metadata.pl 也不翻译 busybox 依赖 → 种子里写
+# CONFIG_PACKAGE_zram-swap=y 会被 make defconfig 静默丢掉（现网 apk 元数据里
+# zram-swap 只剩 kmod-zram,libc 可作旁证）。且上游的 zram_size_mb 只能填固定
+# MiB 数，表达不了「内存 : zram = 1:1」。
+#
+# 配置（/etc/config/system，沿用上游键名）：
+#   zram_size_mb       'auto' = 与 MemTotal 1:1（整 MiB 截断）；填数字则按数字
+#   zram_comp_algo     'zstd'（需内核编了该后端：种子 CONFIG_KERNEL_ZRAM_BACKEND_ZSTD）
+#   zram_mem_limit_mb  可选，限制压缩后实际占用（如 128）；默认不设
+#   zram_priority      默认 100
+# 内核侧由固件构建提供（种子 CONFIG_PACKAGE_kmod-zram=y）。
+
+START=15
+STOP=10
+
+algo_active() { sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/block/zram0/comp_algorithm; }
+ram_mib() { awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo; }
+
+start() {
+	local size algo limit pri
+
+	grep -qs zram /proc/swaps && { logger -t zram -p daemon.notice "zram swap 已在用，跳过"; return 1; }
+
+	modprobe zram || { logger -t zram -p daemon.crit "modprobe zram 失败（内核缺 kmod-zram？）"; return 1; }
+	[ -e /dev/zram0 ] || { logger -t zram -p daemon.crit "/dev/zram0 不存在"; return 1; }
+
+	size=$(uci -q get system.@system[0].zram_size_mb)
+	case "$size" in ''|auto) size=$(ram_mib) ;; esac
+	algo=$(uci -q get system.@system[0].zram_comp_algo)
+	limit=$(uci -q get system.@system[0].zram_mem_limit_mb)
+	pri=$(uci -q get system.@system[0].zram_priority)
+	[ -n "$pri" ] || pri=100
+
+	echo 1 >/sys/block/zram0/reset
+	if [ -n "$algo" ]; then
+		if grep -qw "$algo" /sys/block/zram0/comp_algorithm; then
+			echo "$algo" >/sys/block/zram0/comp_algorithm
+		else
+			logger -t zram -p daemon.warn "内核未编 '$algo' 后端，沿用默认 $(algo_active)"
+		fi
+	fi
+	echo $((size * 1024 * 1024)) >/sys/block/zram0/disksize
+	if [ -n "$limit" ]; then
+		echo $((limit * 1024 * 1024)) >/sys/block/zram0/mem_limit
+	fi
+	mkswap /dev/zram0 >/dev/null || { logger -t zram -p daemon.crit "mkswap 失败"; return 1; }
+	swapon -d -p "$pri" /dev/zram0 || { logger -t zram -p daemon.crit "swapon 失败"; return 1; }
+	logger -t zram -p daemon.notice "zram0 就绪：${size}MiB（MemTotal $(ram_mib)MiB），压缩 $(algo_active)，pri $pri"
+}
+
+stop() {
+	grep -qs zram /proc/swaps || return 0
+	swapoff /dev/zram0 && {
+		echo 1 >/sys/block/zram0/reset
+		logger -t zram -p daemon.notice "zram0 已停用，内存归还"
+	}
+}

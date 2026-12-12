@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..8bd72c3
 --- /dev/null
 +++ b/target/linux/qualcommax/dts/ipq6018-m2.dts
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,272 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 +
 +/dts-v1/;
@@ -12,10 +12,11 @@ index 0000000..8bd72c3
 +#include "ipq6018-ess.dtsi"
 +#include "ipq6018-512m.dtsi"
 +/*
-+ * 不引 ipq6018-cp-cpu.dtsi：它给 CPU 挂 mp5496/cpr 的 cpu-supply，而 ZN-M2 的
-+ * 原厂设备树里既没有 mp5496 也没有 cpu-supply（CPU 供电是板上固定 SMPS，软件
-+ * 不可调）。挂上这个不存在的 regulator 会让 cpufreq-dt 永远 deferred probe，
-+ * CPU 只能停在 bootloader 选的 gpll0 800 MHz 上，1.32 GHz 的 APSS PLL 空转。
++ * 不引 ipq6018-mp5496.dtsi：ZN-M2 板上没有 MP5496，CPU 供电是固定 SMPS，
++ * Linux 无法调压。上游 6.18.67 的 CPRv4 补丁把 CPR 控制器默认 disabled，
++ * 只有 ipq6018-mp5496.dtsi 才 enable 并给 CPU 挂 power-domain；本 DTS 不引它，
++ * qcom-cpufreq-nvmem 会走“只调频不调压”的路径，CPU 仍可正常 scaling。
++ * 旧的 ipq6018-cp-cpu.dtsi 已不存在，也不要再引。
 + */
 +
 +#include <dt-bindings/gpio/gpio.h>

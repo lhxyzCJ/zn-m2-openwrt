@@ -4,7 +4,8 @@
 #   sh apply.sh /path/to/openwrt
 #
 # 幂等：已经打过的补丁会被识别并跳过；部分打过则报错退出（不会打歪）。
-# 需要官方 openwrt main 分支（qualcommax/ipq60xx，内核 6.18）。
+# 需要官方 openwrt main 分支（qualcommax/ipq60xx，Linux 6.18.x；
+# 2026-12-12 验证基准为 6.18.67）。
 
 set -e
 

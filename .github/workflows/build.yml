@@ -4,7 +4,7 @@
 #   firmware: 编完整固件；用最终镜像的 .manifest 逐项核验 seed 里的包，缺包直接失败。
 #   packages: 只编 configs/zn_m2.config 选中的包（含 kmod-nft-queue），不生成镜像。
 #
-# 重要：kmod 依赖 kernel=6.18.55~<内核 config hash>-r1。改 config（例如加 kmod-nft-queue）
+# 重要：kmod 依赖 kernel=6.18.x~<内核 config hash>-r1。改 config（例如加 kmod-nft-queue）
 # 会改 hash；单独编的 kmod 装不进用旧 config 编的固件。现网要补 kmod，实际可行的是重刷新固件。
 # 同一次 firmware 构建产出的 packages 才与镜像同 key、同 vermagic。
 
@@ -299,7 +299,7 @@ jobs:
           cp openwrt/bin/packages/aarch64_cortex-a53/luci/packages.adb     out/luci-packages.adb
           cp openwrt/bin/packages/aarch64_cortex-a53/packages/packages.adb out/packages-packages.adb
           cp openwrt/bin/targets/qualcommax/ipq60xx/packages/packages.adb  out/target-packages.adb
-          # 本机内核身份（= kernel 包名里的 6.18.55~<内核 config hash>-r1）：路由器用它挑
+          # 本机内核身份（= kernel 包名里的 6.18.x~<内核 config hash>-r1）：路由器用它挑
           # 与自己完全匹配的那次构建 —— kmod 的安装资格就是这个 hash 决定的。
           find openwrt/bin -name 'kernel-*.apk' -printf '%f\n' | sed 's/\.apk$//' | head -1 > out/kernel-version.txt
           cat out/kernel-version.txt
@@ -318,6 +318,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: zn-m2-${{ steps.meta.outputs.tag }}
+          # tag 必须指向本次构建的 commit，而不是仓库默认分支的最新 commit
+          target_commitish: ${{ github.sha }}
           name: ZN-M2 ${{ steps.meta.outputs.tag }}
           files: out/*
           body: |

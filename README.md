@@ -6,6 +6,27 @@
 
 兆能 M2 Qualcomm IPQ6000（IPQ6018）
 
+## 上游同步
+
+本仓是补丁覆盖层，不是完整 OpenWrt 树。CI 每次从 `openwrt/openwrt` 的 `main`
+拉取最新源码，再应用 `patches/`；`upstream` 输入可填分支/tag/SHA 做可复现构建。
+
+2026-12-12 的验证基准是 `cb4150534b63234f9ad5279158e2a991ae949100`
+（Linux 6.18.67、mac80211 backports 7.2-r21）。该基准已包含：
+
+- IPQ6018 CPRv4/cpufreq 修复：上游把 CPR 控制器默认 disabled，只有 MP5496
+  板子才启用；没有 MP5496 的板子（包括 ZN-M2）走只调频路径，不再因为缺
+  regulator 卡在 bootloader 频率（本仓只做构建验证，未实机复测调频）；
+- `qca_edma` 的 2 KB RX 分片 + 512 项 fill ring（commit `4bc174377e52`）：
+  四个队列的常驻 RX buffer 从约 32 MiB 降到约 4 MiB，并带来多队列 RX/TX、
+  NAPI/XPS 等改动；
+- mac80211 backports 7.2-r21：包含 OpenWrt 已回移的 ath11k 修复
+  （WMI 越界、泄漏、MCS、重启后 station 计数等）和 12 月合入的
+  TTLM/MBSSID/channel-switch 等 mac80211 修复。
+
+因此本仓不再保留把 EDMA RX ring 改成 1024 的 `0005` 补丁；上游的 512 + 2 KB
+分片更省内存。
+
 ## 编译
 
 **GitHub Actions**：fork 本仓 → Actions → Run workflow。
@@ -23,7 +44,7 @@
 现网 `/etc/apk/repositories.d/customfeeds.list`（由 router 上 `/root/pkgfeed.sh` 生成）就指向
 `releases/download/zn-m2-<时间戳>/*.adb`；只拿 tar.gz 离线装包会缺内核身份校验。
 
-**单独编包的边界**：kmod 依赖 `kernel=6.18.60~<内核 config hash>-r1`（以当前 `main` 为准）。改
+**单独编包的边界**：kmod 依赖 `kernel=6.18.x~<内核 config hash>-r1`（以当前 `main` 为准）。改
 `configs/zn_m2.config`（比如刚加 `kmod-nft-queue`）会改 hash，单独编的 kmod 装不进用旧
 config 编的固件；签名 key 也每次构建不同。要给现网补包，最稳的是重刷新固件；刷入后如果还要
 装额外包，用同一次 firmware 构建产出的 `zn-m2-packages-*.tar.gz`（同 key、同 vermagic）；
@@ -44,13 +65,19 @@ make -j"$(nproc)" download && make -j"$(nproc)" V=s
 
 ## 内存相关补丁
 
-- `patches/0005-qualcommax-qca-edma-default-rx-ring-1024.patch`：EDMA RX ring
-  2048 → 1024，4 个队列的 page_pool 约省 16 MiB。
+- EDMA RX ring/fill buffer 直接跟随上游：`qca_edma` 用 2 KB 分片和 512 项
+  fill ring（commit `4bc174377e52`），四个队列常驻 RX buffer 约 4 MiB；
+  本仓原来的 `0005`（2048→1024）已删除，否则会把上游的 4 MiB 又改回 8 MiB。
 - `files/package/kernel/mac80211/patches/ath11k/957-ath11k-smallbuffers-zn-m2.patch`：
   来自 Kwrt `ath11k-smallbuffers` 变体（Ziyang Huang），把 per-pdev 的
   RXDMA buffer ring 4096→1024、monitor buf/dst 4096/2048→128、mon status 1024→512、
   TX completion 32768→2048。这些环在正常 AP 模式下也会分配，是 ath11k 常驻内存的大头。
   本树只给 ZN-M2 用，所以不引入 mac80211 variant，直接改常量；最小环仍有 128 项。
+- 镜像内置 `files/rootfs/etc/init.d/zram`、`rc.d/S15zram` 和
+  `sysctl.d/99-zram.conf`：默认按 MemTotal 1:1 建 zram（zstd），
+  `vm.swappiness=200`、`vm.page-cluster=0`；与现网 overlay 的配置一致，
+  全新刷机也会启用，不依赖升级时保留 overlay。要更保守可在
+  `/etc/config/system` 设 `zram_size_mb=256`、`zram_mem_limit_mb=128`。
 - DTS 走 `ipq6018.dtsi` → `ipq6018-ess.dtsi` → `ipq6018-512m.dtsi` 的上游顺序。
   上游把 512m dtsi 改成只覆盖 `q6_region` 后，旧顺序会因缺 `soc` 等 label 编译失败。
 
@@ -66,7 +93,7 @@ make -j"$(nproc)" download && make -j"$(nproc)" V=s
   这样升级备份约 18 MB，不会把 74 MB 的 `rootfs_data` 顶满。
 - 现网升级前的整机备份仍按 `../Backup/` 的流程做一遍（含 svc.sq 与二进制）。
 - `kmod-tcp-bbr` 改为 `=y` 随镜像进 rootfs：旧 overlay 的 6.18.55 `.ko` 在
-  6.18.60 内核上不能加载。
+  当前 6.18.x 内核上不能加载。
 
 ## 产物
 
