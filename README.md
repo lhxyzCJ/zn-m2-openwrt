@@ -17,9 +17,9 @@
 - IPQ6018 CPRv4/cpufreq 修复：上游把 CPR 控制器默认 disabled，只有 MP5496
   板子才启用；没有 MP5496 的板子（包括 ZN-M2）走只调频路径，不再因为缺
   regulator 卡在 bootloader 频率（本仓只做构建验证，未实机复测调频）；
-- `qca_edma` 的 2 KB RX 分片 + 512 项 fill ring（commit `4bc174377e52`）：
-  四个队列的常驻 RX buffer 从约 32 MiB 降到约 4 MiB，并带来多队列 RX/TX、
-  NAPI/XPS 等改动；
+- 上游 `qca_edma` 用 2 KB RX 分片 + 512 项 fill ring（commit `4bc174377e52`）：
+  四个队列的常驻 RX buffer 从约 32 MiB 降到约 4 MiB；另有多队列 RX/TX、
+  NAPI/XPS 等独立的上游改动；
 - mac80211 backports 7.2-r21：包含 OpenWrt 已回移的 ath11k 修复
   （WMI 越界、泄漏、MCS、重启后 station 计数等）和 12 月合入的
   TTLM/MBSSID/channel-switch 等 mac80211 修复。
@@ -67,7 +67,8 @@ make -j"$(nproc)" download && make -j"$(nproc)" V=s
 
 - EDMA RX ring/fill buffer 直接跟随上游：`qca_edma` 用 2 KB 分片和 512 项
   fill ring（commit `4bc174377e52`），四个队列常驻 RX buffer 约 4 MiB；
-  本仓原来的 `0005`（2048→1024）已删除，否则会把上游的 4 MiB 又改回 8 MiB。
+  本仓原来的 `0005`（2048→1024）已删除：它在 cb41505 上已打不上，若按
+  512 ring 重做会把上游的 4 MiB 抬回 8 MiB。
 - `files/package/kernel/mac80211/patches/ath11k/957-ath11k-smallbuffers-zn-m2.patch`：
   来自 Kwrt `ath11k-smallbuffers` 变体（Ziyang Huang），把 per-pdev 的
   RXDMA buffer ring 4096→1024、monitor buf/dst 4096/2048→128、mon status 1024→512、
@@ -78,8 +79,9 @@ make -j"$(nproc)" download && make -j"$(nproc)" V=s
   `vm.swappiness=200`、`vm.page-cluster=0`；与现网 overlay 的配置一致，
   全新刷机也会启用，不依赖升级时保留 overlay。要更保守可在
   `/etc/config/system` 设 `zram_size_mb=256`、`zram_mem_limit_mb=128`。
-- DTS 走 `ipq6018.dtsi` → `ipq6018-ess.dtsi` → `ipq6018-512m.dtsi` 的上游顺序。
-  上游把 512m dtsi 改成只覆盖 `q6_region` 后，旧顺序会因缺 `soc` 等 label 编译失败。
+- DTS 的 include 顺序是 `ipq6018.dtsi` → `ipq6018-ess.dtsi` →
+  `ipq6018-512m.dtsi`；上游把 512m dtsi 改成只覆盖 `q6_region` 后，必须保留
+  `ipq6018.dtsi` 在前，否则会缺节点/时钟定义。
 
 ## 升级保留
 
