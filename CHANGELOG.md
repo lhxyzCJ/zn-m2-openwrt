@@ -1,6 +1,81 @@
 # ZN-M2 固件 Changelog
 
+## 2026.12.14-1137
+
+- Release：<https://github.com/lhxyzCJ/zn-m2-openwrt/releases/tag/zn-m2-2026.12.14-1137>
+- 构建 commit：`137a362cbd003a52fbf31a43bd201f1fa8a22124`
+- 上游：`openwrt/openwrt@bce80a4b28e4d5cbf42b99433bf2d1563764ee4f`
+  （Linux 6.18.67，mac80211 backports 7.2-r22）
+- 内核：`6.18.67~5f43da6c02129ae150d778d56f0db38d-r1`
+- 系统镜像：`openwrt-qualcommax-ipq60xx-zn_m2-squashfs-sysupgrade.bin`
+  - 16,998,646 bytes
+  - SHA256 `d48080fd6201b71c2a25a7730cce9327c64f0449def7061598ac5413b20eb279`
+
+### 变更
+
+#### 修正 957 低内存补丁（重要）
+
+- 原 `957-ath11k-smallbuffers-zn-m2.patch` 的 hunk 头写 13 行、实际 21 行，
+  `patch` 只应用了 TX completion ring 一段；1557 及更早版本实际只缩小了
+  TX completion，RXDMA/monitor ring 仍是原值。
+- 本版修正为 21 行，实际生效：TX completion 32768→2048、RXDMA buffer
+  4096→1024、monitor status 1024→512、monitor buffer 4096→128、
+  monitor destination 2048→128。
+- 与 cron 构建 `2026.12.14-0836`（旧 957）对比，`ath11k.ko` 同尺寸不同 md5。
+
+#### qca_edma：GSO 硬件切分 + 命名端口 flow 修复（实验）
+
+- 来自 OpenWrt PR #27232（未合入）：
+  - `bcd2565deb`：命名端口发出的帧使用独立 service code，跳过 PPE flow
+    lookup，修 IPv6 shaped flow 双计数。
+  - `233486a92a`：对 frag_list GSO 帧在 EDMA 里切 TSO，不再走
+    `skb_gso_segment()` 重建 skb；AX3600 实测 Wi-Fi 上传 CPU
+    17.6–24.4% → 14.6–16.4%。
+- 只在同驱动/4 队列配置上编译通过，未在 IPQ6018 实机验证。
+
+#### ath11k：IPQ6018 AP 关闭 UL OFDMA / UL MU-MIMO（实验）
+
+- 来自 2026-12-03 ath-next pending 邮件（Christopher Griffin）。
+- 只关 AP vdev 的上行 OFDMA/MU-MIMO，DL OFDMA 和 station vdev 不变；
+  2.4G/5G AP vdev 都受 per-hw_params 影响。
+- 原始证据是 2.7.0.1-02409 固件；本版仍用 stock 2.5.0.1-03982，收益未在
+  本固件上证实。
+
+#### 跟随上游 7.2-r22
+
+- ath11k 不再依赖 `kmod-ath`，镜像少一个 `ath.ko`。
+- mac80211：同信道 BSS 一起做 CAC、station link 跟随 AP 信道、CSA/TTLM 等修复。
+- hostapd：CSA、20/160 MHz 中心频点、reload 撞 channel-switch、AP 跟随 station 宽度等修复。
+- dnsmasq：随上游 r21 带入 12 个安全补丁（含 CVE-2026-133730、CVE-2026-149676、SAD DNS）。
+- base-files：保留配置升级的 bridge 迁移修复。
+
+### 验证
+
+- 三个实验构建（base / +EDMA / +ath11k）全部成功，且 `publish=false`，
+  只留 Artifact，没有产生 Release。
+- 最终构建 run `49277418006` success。
+- 镜像内 BDF md5 `535d125fb6a7a84174a13974f7f7323a`（stock `0x0555`），
+  无 BDF VHT160 `0x1555`。
+- 固件 `WLAN.HK.2.5.0.1-03982-QCAHKSWPL`（stock 2.5，未升级 2.7/2.12）。
+- manifest：`kmod-mac80211 6.18.67.7.2-r22`、`kmod-ath` 已消失、
+  `ath11k-firmware-ipq6018 2024.10.14~15f05012-r2`、`kmod-zram`、
+  `kmod-tcp-bbr`、`kmod-rkp-ipid`。
+- zram init/sysctl md5 与仓库一致，`sysupgrade.conf` 保留项存在。
+
+### 已知限制
+
+- 本版没有实机刷入验证；Wi-Fi、调频、zram、EDMA GSO、959 都只有构建/产物级验证。
+- `0007` EDMA GSO 和 `959` UL OFDMA off 都是 upstream pending，未在
+  IPQ6018/QCN5052 实机 A/B。
+- 957 的 monitor ring 只有 128 项，monitor 抓包会大量丢帧。
+- 2.7/2.12 固件没有采用：2.7 有 802.11s 崩溃/vdev 删除回归，2.12 非公开。
+- 历史 cron Release `2026.12.14-0836` 已标 Pre-release；`2026.12.12-1557`
+  同样受 957 hunk bug 影响，建议由本版替代。
+
 ## 2026.12.12-1557
+
+> ⚠️ 本版 `957-ath11k-smallbuffers` 补丁的 hunk 头行数有误，`patch` 实际只应用了 TX completion ring 一段；RXDMA/monitor ring 仍是原值。
+> 完整 ring 缩小见 `2026.12.14-1137`；本版建议由该版本替代。
 
 - Release：<https://github.com/lhxyzCJ/zn-m2-openwrt/releases/tag/zn-m2-2026.12.12-1557>
 - 构建 commit：`33b6d57df5c67fe652622babefc982c9956e0b0f`

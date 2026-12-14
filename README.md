@@ -11,8 +11,8 @@
 本仓是补丁覆盖层，不是完整 OpenWrt 树。CI 每次从 `openwrt/openwrt` 的 `main`
 拉取最新源码，再应用 `patches/`；`upstream` 输入可填分支/tag/SHA 做可复现构建。
 
-2026-12-12 的验证基准是 `cb4150534b63234f9ad5279158e2a991ae949100`
-（Linux 6.18.67、mac80211 backports 7.2-r21）。该基准已包含：
+2026-12-14 的验证基准是 `bce80a4b28e4d5cbf42b99433bf2d1563764ee4f`
+（Linux 6.18.67、mac80211 backports 7.2-r22）。该基准已包含：
 
 - IPQ6018 CPRv4/cpufreq 修复：上游把 CPR 控制器默认 disabled，只有 MP5496
   板子才启用；没有 MP5496 的板子（包括 ZN-M2）走只调频路径，不再因为缺
@@ -20,9 +20,12 @@
 - 上游 `qca_edma` 用 2 KB RX 分片 + 512 项 fill ring（commit `4bc174377e52`）：
   四个队列的常驻 RX buffer 从约 32 MiB 降到约 4 MiB；另有多队列 RX/TX、
   NAPI/XPS 等独立的上游改动；
-- mac80211 backports 7.2-r21：包含 OpenWrt 已回移的 ath11k 修复
-  （WMI 越界、泄漏、MCS、重启后 station 计数等）和 12 月合入的
-  TTLM/MBSSID/channel-switch 等 mac80211 修复。
+- mac80211 backports 7.2-r22：包含 OpenWrt 已回移的 ath11k 修复
+  （WMI 越界、泄漏、MCS、重启后 station 计数等），以及同信道 BSS 一起
+  做 CAC、station link 跟随 AP 信道、CSA/TTLM 等 mac80211 修复。
+- 用户态：hostapd 的 CSA / 20/160 MHz 中心频点 / reload 撞 channel-switch
+  修复；dnsmasq 随上游 r21 带入 12 个安全补丁；base-files 保留配置升级的
+  bridge 迁移修复。
 
 因此本仓不再保留把 EDMA RX ring 改成 1024 的 `0005` 补丁；上游的 512 + 2 KB
 分片更省内存。
@@ -36,6 +39,8 @@
 - `mode=packages`：只编同一份 config 选中的包（含 `kmod-nft-queue`），不生成镜像；
   `upstream` 填与固件相同的分支/tag/SHA。仍要编 toolchain + 内核（约 1 小时），
   只是省掉 rootfs/镜像阶段。
+- `publish=false`：只上传 Artifact，不创建 Release（实验构建用）。
+- `prerelease=true`：先创建 Pre-release，审查后再手动转正式 Latest。
 
 固件产物在 Artifacts（14 天）和 Release（tag `zn-m2-<时间戳>`）；packages 产物是
 `zn-m2-packages-<时间戳>.tar.gz`，内含 `bin/packages` 与 `bin/targets/.../packages` 的 `.apk`。
@@ -74,6 +79,8 @@ make -j"$(nproc)" download && make -j"$(nproc)" V=s
   RXDMA buffer ring 4096→1024、monitor buf/dst 4096/2048→128、mon status 1024→512、
   TX completion 32768→2048。这些环在正常 AP 模式下也会分配，是 ath11k 常驻内存的大头。
   本树只给 ZN-M2 用，所以不引入 mac80211 variant，直接改常量；最小环仍有 128 项。
+  2026-12-14 修正了 hunk 头行数：此前 `patch` 只应用了 TX completion 一段，
+  RXDMA/monitor ring 实际没有缩小；修正后 5 个常量全部生效。
 - 镜像内置 `files/rootfs/etc/init.d/zram`、`rc.d/S15zram` 和
   `sysctl.d/99-zram.conf`：默认按 MemTotal 1:1 建 zram（zstd），
   `vm.swappiness=200`、`vm.page-cluster=0`；与现网 overlay 的配置一致，
@@ -82,6 +89,18 @@ make -j"$(nproc)" download && make -j"$(nproc)" V=s
 - DTS 的 include 顺序是 `ipq6018.dtsi` → `ipq6018-ess.dtsi` →
   `ipq6018-512m.dtsi`；上游把 512m dtsi 改成只覆盖 `q6_region` 后，必须保留
   `ipq6018.dtsi` 在前，否则会缺节点/时钟定义。
+
+## 实验性 backport（0006 / 0007 / 959）
+
+- `patches/0006-qualcommax-qca-edma-port-tx-flow-lookup.patch` +
+  `patches/0007-qualcommax-qca-edma-gso-members.patch`：来自 OpenWrt PR #27232
+  （未合入）。0006 给命名端口出向帧独立 service code，修 IPv6 shaped flow
+  双计数；0007 对 frag_list GSO 帧在 EDMA 里切 TSO，减少 Wi-Fi 上传 CPU。
+- `files/package/kernel/mac80211/patches/ath11k/959-ath11k-ipq6018-ap-no-ul-ofdma.patch`：
+  来自 2026-12-03 ath-next pending 邮件。关闭 IPQ6018 AP vdev 的上行
+  OFDMA/MU-MIMO；2.4G/5G AP vdev 都受影响，DL OFDMA 保留。
+- 两项都只有构建/产物级验证，未在 ZN-M2 实机 A/B；不要把它们当作
+  已证实的性能/稳定性收益。
 
 ## 升级保留
 
