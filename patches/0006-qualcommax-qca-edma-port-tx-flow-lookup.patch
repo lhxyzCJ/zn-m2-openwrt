@@ -1,0 +1,128 @@
+From bcd2565debb2afe6180df16d4561cbd857527343 Mon Sep 17 00:00:00 2001
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Date: Sun, 6 Dec 2026 04:24:49 +0100
+Subject: [PATCH] qualcommax: qca_edma: keep frames sent to a port out of the
+ flow lookup
+
+A frame the host sends out of a named switch port enters the PPE from
+the CPU port and is looked up in the flow table again. A shaped flow's
+frames come to the CPU after the PPE routed them and go back to their
+port through the shaper. An IPv4 frame no longer matches its entry,
+because NAT changed the tuple the entry is keyed on. An IPv6 frame
+keeps its tuple and matches the same entry a second time, in both
+directions: the entry's counter reads twice the frames that crossed
+it, and conntrack accounts each frame twice. A shaped IPv6 download of
+5884 frames was accounted as 12170 packets; IPv4 counted once.
+
+The service code in the low byte of the fourth preheader word, where
+the receive preheader carries it, selects an ingress service table
+entry for the frame. Give frames sent out of a named port a code of
+their own and let that entry skip the flow lookup, its action and the
+service code a flow assigns, as the IPQ9574 PPE driver does for the
+code its EDMA sends with. Frames the switch is to forward itself, and
+those sent as arriving on a port, still get the lookup.
+
+Fixes: 8099efef1880 ("qualcommax: qca_ppe: hand shaped flows to a qdisc after the hardware routed them")
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+ .../files/drivers/net/ethernet/qualcomm/qca_edma.c   |  8 ++++++++
+ .../files/drivers/net/ethernet/qualcomm/qca_edma.h   |  1 +
+ .../files/drivers/net/ethernet/qualcomm/qca_ppe.h    |  6 ++++++
+ .../drivers/net/ethernet/qualcomm/qca_ppe_flow.c     | 12 ++++++++++++
+ .../linux/qualcommax/files/include/linux/qca_edma.h  |  5 +++++
+ 5 files changed, 32 insertions(+)
+
+diff --git a/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_edma.c b/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_edma.c
+index 96ea3fb0e91aaa..0e62808725f5dc 100644
+--- a/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_edma.c
++++ b/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_edma.c
+@@ -2182,6 +2182,14 @@ static netdev_tx_t edma_ring_xmit(struct edma_queue *q, struct net_device *netde
+ 
+ 	txph->src_info = src_info;
+ 	txph->dst_info = dst_info;
++	/* A frame sent out of a named port is finished. Without a code of its
++	 * own the switch would look it up as one arriving on the CPU port, and
++	 * an IPv6 frame of a flow the switch routes to the CPU port, which
++	 * keeps its tuple, would match that flow again.
++	 */
++	if (dst_info)
++		txph->tx_pre4 = FIELD_PREP(EDMA_TX_PRE4_SERVICE_CODE,
++					   QCA_EDMA_SC_PORT_TX);
+ 	edma_tx_csum(skb, txph, proto);
+ 	edma_tx_vlan(skb, txph);
+ 	tso = edma_tx_tso(skb, txph);
+diff --git a/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_edma.h b/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_edma.h
+index a19365f5d55799..782587fabedf09 100644
+--- a/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_edma.h
++++ b/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_edma.h
+@@ -274,6 +274,7 @@
+ #define EDMA_TX_PRE2_STAG_FLAG		BIT(31)
+ #define EDMA_TX_PRE2_CTAG_FLAG		BIT(30)
+ #define EDMA_TX_PRE3_STAG_SHIFT		16
++#define EDMA_TX_PRE4_SERVICE_CODE	GENMASK(7, 0)
+ #define EDMA_TX_PRE4_CTAG_ADD		(0x1 << 24)
+ #define EDMA_TX_PRE4_STAG_ADD		(0x1 << 26)
+ #define EDMA_TX_PRE4_ADV_OFFLOAD_EN	BIT(28)
+diff --git a/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe.h b/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe.h
+index d84648e60b92f6..fd186f60bd189e 100644
+--- a/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe.h
++++ b/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe.h
+@@ -304,6 +304,12 @@
+ #define   PPE_XLT_VSI_CMD		BIT(11)
+ #define   PPE_XLT_VSI			GENMASK(16, 12)
+ 
++/* Per service code: the ingress stages a frame carrying the code skips. */
++#define PPE_SERVICE_TBL(sc)		(PPE_IVLAN_BASE + 0x6000 + (sc) * 0x10)
++#define   PPE_SC_BYP_FLOW_LOOKUP	BIT(5)
++#define   PPE_SC_BYP_FLOW_ACTION	BIT(6)
++#define   PPE_SC_BYP_FLOW_SERVICE_CODE	BIT(14)
++
+ /* --- PTX (base 0x020000) --- */
+ #define PPE_PTX_BASE			0x020000
+ 
+diff --git a/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_flow.c b/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_flow.c
+index 2ebd72d72dcf1a..53297117f51f20 100644
+--- a/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_flow.c
++++ b/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_flow.c
+@@ -20,6 +20,7 @@
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/debugfs.h>
++#include <linux/qca_edma.h>
+ #include <linux/regmap.h>
+ #include <linux/seq_file.h>
+ #include <net/tcp.h>
+@@ -506,6 +507,17 @@ void ppe_flow_init(struct qca_ppe_priv *priv)
+ 
+ 	ppe_flow_excep_init(priv);
+ 
++	/* A frame the host sends out of a named port has been forwarded
++	 * already. Looked up again as arriving on the CPU port, an IPv6 frame
++	 * the switch routed to the CPU port for a flow, unchanged by NAT,
++	 * matches that flow a second time and is counted twice.
++	 */
++	regmap_write(priv->regmap, PPE_SERVICE_TBL(QCA_EDMA_SC_PORT_TX),
++		     PPE_SC_BYP_FLOW_LOOKUP | PPE_SC_BYP_FLOW_ACTION |
++		     PPE_SC_BYP_FLOW_SERVICE_CODE);
++	/* The entry commits on the write to its second word. */
++	regmap_write(priv->regmap, PPE_SERVICE_TBL(QCA_EDMA_SC_PORT_TX) + 4, 0);
++
+ 	/* Both hash blocks are searched on every op, so both bucket functions
+ 	 * place the entries here and both are set explicitly rather than
+ 	 * inherited from whatever ran before.
+diff --git a/target/linux/qualcommax/files/include/linux/qca_edma.h b/target/linux/qualcommax/files/include/linux/qca_edma.h
+index 073719c306f78c..2d69bd36c9efe3 100644
+--- a/target/linux/qualcommax/files/include/linux/qca_edma.h
++++ b/target/linux/qualcommax/files/include/linux/qca_edma.h
+@@ -53,6 +53,11 @@ void qca_edma_switch_unregister(struct net_device *conduit);
+ netdev_tx_t qca_edma_port_xmit(struct sk_buff *skb, struct net_device *conduit,
+ 			       unsigned int port);
+ bool qca_edma_port_xmit_ready(struct net_device *conduit, unsigned int queue);
++/* The service code of a frame the host sends out of a named switch port. The
++ * host has already forwarded it, so the switch programs the code to keep it
++ * out of the flow lookup.
++ */
++#define QCA_EDMA_SC_PORT_TX	18
+ void qca_edma_port_flush(struct net_device *conduit, unsigned int queue);
+ /* What qca_edma_src_xmit() did with a frame it took. */
+ #define QCA_EDMA_SRC_SENT	0
