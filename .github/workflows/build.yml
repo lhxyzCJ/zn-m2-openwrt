@@ -25,6 +25,16 @@ on:
         description: 'openwrt/openwrt ref（分支/tag/SHA；packages 要与固件同源时填固件的 upstream）'
         required: true
         default: main
+      publish:
+        description: '是否创建 Release（实验构建选 false，只留 Artifact）'
+        required: false
+        default: true
+        type: boolean
+      prerelease:
+        description: 'Release 标记为 Pre-release（正式发布前审查用）'
+        required: false
+        default: false
+        type: boolean
   schedule:
     - cron: '17 19 * * 0'        # 每周一 03:17（UTC+8）自动跟上游重建
   push:
@@ -51,6 +61,9 @@ env:
   REPO_URL: https://github.com/openwrt/openwrt.git
   MODE: ${{ github.event.inputs.mode || 'firmware' }}
   UPSTREAM: ${{ github.event.inputs.upstream || 'main' }}
+  # workflow_dispatch 时由输入控制；push/schedule 维持原行为（发布正式 Release）。
+  PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+  PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
   # ccache：必须走 env，写进 configs/*.config 是无效的 —— 上游把 `config CCACHE`
   # 关在 DEVEL 菜单里（`bool "Use ccache" if DEVEL`），DEVEL=n 时该符号不进 .config，
   # make defconfig 会把种子那行静默丢掉。rules.mk 只检查 make 变量，所以 env 生效，
@@ -314,10 +327,11 @@ jobs:
           retention-days: 14
 
       - name: 发 Release
-        if: steps.meta.outputs.mode == 'firmware'
+        if: steps.meta.outputs.mode == 'firmware' && env.PUBLISH == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: zn-m2-${{ steps.meta.outputs.tag }}
+          prerelease: ${{ env.PRERELEASE == 'true' }}
           # tag 必须指向本次构建的 commit，而不是仓库默认分支的最新 commit
           target_commitish: ${{ github.sha }}
           name: ZN-M2 ${{ steps.meta.outputs.tag }}
