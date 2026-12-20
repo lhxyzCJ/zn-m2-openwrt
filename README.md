@@ -85,6 +85,21 @@ make -j"$(nproc)" download && make -j"$(nproc)" V=s
   本树只给 ZN-M2 用，所以不引入 mac80211 variant，直接改常量；最小环仍有 128 项。
   2026-12-14 修正了 hunk 头行数：此前 `patch` 只应用了 TX completion 一段，
   RXDMA/monitor ring 实际没有缩小；修正后 5 个常量全部生效。
+- `files/package/kernel/mac80211/patches/ath11k/980-ath11k-isolate-rxdma-page-frag-caches.patch`：
+  来自 OpenWrt PR #27477（未合入，取代 #24254）。给每个 RXDMA ring 独立
+  `page_frag_cache`，避免不同 ring/CE 共享 32 KiB page-frag 页导致长生命周期
+  缓冲把整页钉住；同时把空 skb 对齐从无效的 `skb_pull()` 改成 `skb_reserve()`。
+  PR 在 IPQ9574/QCN9074 444MB（backports 7.2 / 6.18.67）实测空闲
+  `MemAvailable` +67.8 MB。编号避开上游 ath11k 补丁序号。
+- `files/package/kernel/mac80211/patches/ath11k/981-ath11k-allocate-rxdma-monitor-buffers-lazily.patch`：
+  来自 OpenWrt PR #27480（未合入）。`rxdma1_enable` 时不提前灌满
+  `rxdma_mon_buf_ring`，改为 monitor 模式启动时按需分配，停止/重启复用。
+  在本仓 957 已把 monitor ring 缩到 128 的前提下空闲收益较小，但能避免未启用
+  monitor 时的常驻占用；PR 在 444MB 设备实测 +36.8 MB。
+- `files/package/kernel/mac80211/patches/subsys/306-mac80211-scale-the-TXQ-memory-limit-with-RAM.patch`：
+  来自 OpenWrt PR #25733（未合入）。默认 TXQ `memory_limit` 限制为每个 wiphy
+  `min(原默认, totalram/32)`；ZN-M2 `MemTotal` 约 417 MB，VHT radio 上限从
+  16 MiB 降到约 13 MiB，压低有线到 Wi-Fi 泛洪时的峰值排队内存。
 - 镜像内置 `files/rootfs/etc/init.d/zram`、`rc.d/S15zram` 和
   `sysctl.d/99-zram.conf`：默认按 MemTotal 1:1 建 zram（zstd），
   `vm.swappiness=200`、`vm.page-cluster=0`；与现网 overlay 的配置一致，
