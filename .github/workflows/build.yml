@@ -99,13 +99,13 @@ jobs:
           echo "nproc=$(nproc)"; lscpu | grep -E '^(Model name|CPU\(s\)|Thread|Core|Socket)' || true
           free -g; df -h / | tail -1
 
-      # OpenWrt 全量编译要 20–30G。标准 runner 根分区通常有 80G 以上可用空间，
+      # OpenWrt 全量编译要 20–30G。runner 根分区约 145G（通常可用 80G 以上），
       # 清理预装 SDK 本身要花 1–2 分钟，只在可用空间低于 40 GiB 时才做。
       - name: 磁盘空间检查
         run: |
           df -h /
           avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
-          if [ "$avail_kb" -lt 41943040 ]; then
+          if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 41943040 ]; then
             echo "可用空间不足 40 GiB（${avail_kb} KiB），清理预装工具..."
             sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
                         /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
@@ -137,7 +137,7 @@ jobs:
           echo "sha=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # host 工具/toolchain 缓存 key 绑到这些上游定义 + 本仓 config；
           # 不含与 tools/toolchain 无关的包更新，避免每次上游同步都 miss。
-          cache_paths="tools toolchain include config target/linux/generic target/linux/qualcommax rules.mk"
+          cache_paths="tools toolchain include config target/linux/generic target/linux/qualcommax scripts rules.mk"
           echo "cache_key=$(git -C openwrt ls-tree -r HEAD $cache_paths | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: 打 ZN M2 移植补丁（含树外包 packages/*）
@@ -163,17 +163,19 @@ jobs:
       # 缓存 tools/toolchain 的安装结果与 stamp：只归档 staging_dir/{host,toolchain-*}，
       # 以及 build_dir/{host,toolchain-*} 里少量 .prepared/.configured/.built 标记，
       # 不归档庞大的 build_dir 对象。key 精确匹配（不设 restore-keys），避免上游
-      # tools/toolchain/include/config 变化后误用旧 stamp。
+      # tools/toolchain/include/config 或本仓工具链补丁变化后误用旧 stamp。
       - name: 缓存 host 工具与 toolchain
+        id: toolchain-cache
         uses: actions/cache@v4
         with:
           path: .toolchain-cache
-          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.upstream.outputs.cache_key }}-${{ hashFiles('configs/zn_m2.config') }}
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.upstream.outputs.cache_key }}-${{ hashFiles('configs/zn_m2.config', 'patches/**', 'apply.sh') }}
 
       - name: 恢复 host 工具与 toolchain 缓存
         run: |
           if [ -f .toolchain-cache/toolchain.tar ]; then
             tar -C openwrt -xf .toolchain-cache/toolchain.tar
+            rm -f .toolchain-cache/toolchain.tar
             # OpenWrt 的 timestamp.pl/stamp 依赖 mtime；恢复后按 prepared→configured→built
             # 顺序重新 touch，再更新 staging 里的 stamp，确保 tools/toolchain 被判定已完成。
             for d in openwrt/build_dir/host openwrt/build_dir/toolchain-*; do
@@ -186,6 +188,10 @@ jobs:
               [ -d "$d" ] || continue
               find "$d" -maxdepth 1 -type f -name '.*' -exec touch {} + || true
             done
+            # aggregate stamp 必须晚于 .gcc_final_installed / 安装 stamp，否则
+            # timestamp.pl 会判定 toolchain/tools 需要重编。
+            touch -c openwrt/staging_dir/host/stamp/.tools_compile_* 2>/dev/null || true
+            touch -c openwrt/staging_dir/toolchain-*/stamp/.toolchain_compile 2>/dev/null || true
             echo "已恢复缓存的 host 工具与 toolchain"
           else
             echo "未命中 host 工具/toolchain 缓存，正常编译"
@@ -248,8 +254,9 @@ jobs:
           cd openwrt
           make -j"$(nproc)" || make -j1 V=s
 
-      # 单独编包：target/compile 会先把 toolchain + 内核（含 .ko）编好，
-      # 否则 kmod 包没有可打包的模块。不跑 target/install，所以不出镜像。
+      # 单独编包：走 prepare 入口（tools/toolchain 的 stamp + target/compile），
+      # 这样命中缓存时能利用 .tools_compile/.toolchain_compile stamp 跳过
+      # host 工具/toolchain 重编；不跑 target/install，所以不出镜像。
       - name: 编译 packages（不生成镜像）
         if: steps.meta.outputs.mode == 'packages'
         run: |
@@ -257,9 +264,7 @@ jobs:
           build() {
             make -j"$(nproc)" "$@" || make -j1 V=s "$@"
           }
-          build tools/install
-          build toolchain/install
-          build target/compile
+          build prepare
           build package/cleanup
           build package/compile
           build package/index
@@ -322,30 +327,6 @@ jobs:
           find bin -name 'kernel-*.apk' -print
           echo "apk 数量: $(find bin -name '*.apk' | wc -l)"
           find bin/packages -maxdepth 3 -name 'packages.adb' -print | head
-
-      - name: 准备 host 工具与 toolchain 缓存
-        run: |
-          rm -rf .toolchain-cache
-          mkdir -p .toolchain-cache
-          cd openwrt
-          if [ -d staging_dir/host ] && compgen -G 'staging_dir/toolchain-*' >/dev/null; then
-            set -- staging_dir/host staging_dir/toolchain-*
-            : > /tmp/toolchain-stamps.list
-            for d in build_dir/host build_dir/toolchain-*; do
-              [ -d "$d" ] || continue
-              find "$d" -maxdepth 3 -type f \
-                \( -name '.prepared*' -o -name '.configured' -o -name '.built*' \) \
-                >> /tmp/toolchain-stamps.list
-            done
-            if [ -s /tmp/toolchain-stamps.list ]; then
-              tar -cf ../.toolchain-cache/toolchain.tar "$@" -T /tmp/toolchain-stamps.list
-            else
-              tar -cf ../.toolchain-cache/toolchain.tar "$@"
-            fi
-            echo "toolchain cache: $(du -h ../.toolchain-cache/toolchain.tar | cut -f1)"
-          else
-            echo "staging_dir 不完整，跳过工具链缓存"
-          fi
 
       - name: 打包产物
         run: |
@@ -416,6 +397,37 @@ jobs:
             `/etc/apk/repositories.d/customfeeds.list`；之后 `apk add kmod-xxx` 直接可用
             （同一次构建、同一内核 config hash、同一签名 key，故 kmod 也能装）。
             `zn-m2-packages-*.tar.gz` 是同内容的打包件，供离线取用。
+
+      # 放在上传/Release 之后，缓存打包失败只告警不影响产物与发布。
+      - name: 准备 host 工具与 toolchain 缓存
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        run: |
+          # 此步在缓存 miss 时执行；打包失败只告警，不影响已完成的产物与发布。
+          rm -rf .toolchain-cache
+          cd openwrt
+          if [ -d staging_dir/host ] && compgen -G 'staging_dir/toolchain-*' >/dev/null; then
+            mkdir -p ../.toolchain-cache
+            set -- staging_dir/host staging_dir/toolchain-*
+            : > /tmp/toolchain-stamps.list
+            for d in build_dir/host build_dir/toolchain-*; do
+              [ -d "$d" ] || continue
+              find "$d" -maxdepth 3 -type f \
+                \( -name '.prepared*' -o -name '.configured' -o -name '.built*' \) \
+                >> /tmp/toolchain-stamps.list
+            done
+            stamp_args=()
+            if [ -s /tmp/toolchain-stamps.list ]; then
+              stamp_args=(-T /tmp/toolchain-stamps.list)
+            fi
+            if ! tar -cf ../.toolchain-cache/toolchain.tar "${stamp_args[@]}" "$@"; then
+              echo "::warning::工具链缓存打包失败，跳过保存"
+              rm -rf ../.toolchain-cache
+              exit 0
+            fi
+            echo "toolchain cache: $(du -h ../.toolchain-cache/toolchain.tar | cut -f1)"
+          else
+            echo "staging_dir 不完整，跳过工具链缓存"
+          fi
 
       - name: 摘要
         if: always()
