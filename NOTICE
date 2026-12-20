@@ -1,0 +1,52 @@
+# License scope / NOTICE
+
+This repository is a mixed-license work. The root `LICENSE` (MITNC-1.0,
+MIT + NO CLAUDE License) applies only to the original project files listed
+below. Upstream and third-party material remains under its original license.
+
+## MITNC-1.0 (original project files)
+
+Unless otherwise noted, the following files authored for this project are
+licensed under MITNC-1.0 (see `LICENSE`):
+
+- `.github/**`
+- `.gitignore`
+- `apply.sh`
+- `configs/**`
+- `README.md`
+- `CHANGELOG.md`
+- `files/rootfs/**`
+
+`LICENSE`, `NOTICE` and `LICENSES/**` are license/notice files.
+
+## Upstream-derived / third-party material (not MITNC-1.0)
+
+- `patches/**` — patches against the OpenWrt tree. OpenWrt is
+  `GPL-2.0-only` (see OpenWrt `COPYING`). Existing patches under this
+  directory therefore remain under GPL-2.0-only, except that the new
+  device-tree file added by `patches/0003` carries its own SPDX tag
+  `GPL-2.0-or-later OR MIT`. `patches/0006` and `patches/0007` are
+  qca_edma patches by Julius Bairaktaris against a `GPL-2.0-only` driver.
+  `patches/0008` and `patches/0009` modify `GPL-2.0-only` OpenWrt build
+  files and are distributed under GPL-2.0-only.
+- `files/package/kernel/mac80211/patches/**` — patches against OpenWrt's
+  mac80211 backports (`GPL-2.0-only`; Linux/mac80211/ath11k sources are
+  GPL-2.0-only). Patch authors and upstream postings retain their notices;
+  the patches remain under GPL-2.0-only.
+- `packages/rkp-ipid/**` — kernel module source declares
+  `MODULE_LICENSE("GPL")`; original author Haonan Chen, derived from
+  xmurp-ua. It is not covered by MITNC-1.0 and retains its upstream GPL
+  terms.
+- `refs/**` — reference copies of upstream OpenWrt/Linux files and dumps.
+  Each file retains its original license/SPDX tag (for example DTS files
+  are `GPL-2.0-or-later OR MIT`, `GPL-2.0+ OR BSD-3-Clause` or
+  `GPL-2.0+`; `refs/upstream-dumps/dtctool/**` comes from the Debian
+  `device-tree-compiler` package; `refs/example-resolved.config` is a
+  generated OpenWrt configuration).
+- `files/package/firmware/ipq-wifi/src/board-zn_m2.bin.ipq6018` — vendor
+  board-data binary; not authored for this project and not covered by
+  MITNC-1.0. Its licensing/redistribution terms are not determined here.
+
+The full GNU GPL version 2 text is included at `LICENSES/GPL-2.0.txt`.
+Nothing in this repository strips or replaces any upstream copyright or
+license notice.
