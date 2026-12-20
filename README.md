@@ -6,18 +6,19 @@
 
 兆能 M2（Qualcomm IPQ6000 / IPQ6018）的 OpenWrt 构建仓库。本仓是官方
 `openwrt/openwrt` 的补丁覆盖层，CI 手动触发后拉取 `upstream`（默认 `main`）
-源码，应用 `patches/`、`files/`、`configs/`，编译固件与软件包。
+源码，应用 `patches/`、`files/`、`packages/`、`configs/`，编译固件与软件包。
 
 ## 编译
 
-**GitHub Actions**：Actions → Run workflow（仅手动触发）。
+**GitHub Actions**：fork 本仓 → Actions → Run workflow（仅手动触发）。
 
 - `mode=firmware`（默认）：编译完整固件，并用镜像 `.manifest` 校验
   `configs/zn_m2.config` 中选中的包。
-- `mode=packages`：只编译配置选中的软件包，不生成镜像；`upstream` 需与固件同源。
+- `mode=packages`：只编译配置选中的软件包（仍含 toolchain/内核依赖），不生成镜像；`upstream` 需与固件同源。
 - `publish=false`：只上传 Artifact，不创建 Release；`prerelease=true`：创建 Pre-release。
-- 产物上传至 Artifacts（14 天）和 Release（tag `zn-m2-<时间戳>`）；Release 同时提供
-  固件、`zn-m2-packages-*.tar.gz` 和 apk feed 索引 `*.adb`。
+- 产物上传至 Artifacts（14 天）；仅 `mode=firmware` 且 `publish=true` 时创建 Release
+  （tag `zn-m2-<时间戳>`，`prerelease=true` 则标为 Pre-release），包含固件、
+  `zn-m2-packages-*.tar.gz` 和 apk feed 索引 `*.adb`。
 
 **本地编译**（仓库根目录）：
 
