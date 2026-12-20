@@ -1,0 +1,154 @@
+diff --git a/target/linux/generic/pending-6.18/990-net-skmsg-bound-psock-ingress-skb.patch b/target/linux/generic/pending-6.18/990-net-skmsg-bound-psock-ingress-skb.patch
+new file mode 100644
+--- /dev/null
++++ b/target/linux/generic/pending-6.18/990-net-skmsg-bound-psock-ingress-skb.patch
+@@ -0,0 +1,149 @@
++From: lhxyzCJ <88960689+lhxyzCJ@users.noreply.github.com>
++Date: Sun, 20 Dec 2026 22:30:00 +0800
++Subject: [PATCH] net: skmsg: bound psock ingress_skb queue memory
++
++sk_psock_skb_redirect() queues incoming skbs on the target psock's
++ingress_skb without any bound. If the target socket is not writable,
++sk_psock_backlog() returns -EAGAIN and leaves the skb in the queue, while
++the source socket keeps consuming and ACKing incoming data. A slow or
++stalled receiver can therefore pin hundreds of megabytes of skb pages in
++unreclaimable kernel memory; these pages are not accounted in process
++RSS or TCP memory limits.
++
++Track the truesize of skbs queued on each psock ingress_skb and globally.
++Reject new redirects once a single psock queues 4 MiB or all psocks queue
++32 MiB, drop the offending skb and report ENOBUFS on both sockets so the
++owner can close the connection. Keep SK_PSOCK_TX_ENABLED set so already
++queued skbs can still drain when the target becomes writable, and release
++the accounting in both the backlog and teardown paths. The per-socket
++limit keeps one stalled connection from consuming the global budget and
++causing unrelated connections to fail.
++
++Signed-off-by: lhxyzCJ <88960689+lhxyzCJ@users.noreply.github.com>
++---
++--- a/net/core/skmsg.c
+++++ b/net/core/skmsg.c
++@@ -10,6 +10,42 @@
++ #include <net/tls.h>
++ #include <trace/events/sock.h>
++ 
+++/* Cap the truesize of skbs queued on psock ingress_skb queues. Redirect
+++ * cannot backpressure the source socket, so a slow receiver used to grow these
+++ * queues without bound. Limit each psock to 4 MiB and all psocks to 32 MiB;
+++ * keep TX_ENABLED so already queued skbs can still drain when the target
+++ * becomes writable.
+++ */
+++#define SK_PSOCK_INGRESS_PER_SOCK_MAX	(4UL * 1024 * 1024)
+++#define SK_PSOCK_INGRESS_GLOBAL_MAX	(32UL * 1024 * 1024)
+++
+++static atomic_long_t sk_psock_ingress_bytes;
+++
+++static bool sk_psock_ingress_charge(struct sk_psock *psock, struct sk_buff *skb)
+++{
+++	long sock_used, global_used;
+++
+++	sock_used = atomic_long_add_return(skb->truesize,
+++					   &psock->ingress_skb_bytes);
+++	global_used = atomic_long_add_return(skb->truesize,
+++					     &sk_psock_ingress_bytes);
+++	if (sock_used > SK_PSOCK_INGRESS_PER_SOCK_MAX ||
+++	    global_used > SK_PSOCK_INGRESS_GLOBAL_MAX) {
+++		atomic_long_sub(skb->truesize, &psock->ingress_skb_bytes);
+++		atomic_long_sub(skb->truesize, &sk_psock_ingress_bytes);
+++		return false;
+++	}
+++	return true;
+++}
+++
+++static void sk_psock_ingress_uncharge(struct sk_psock *psock,
+++				      struct sk_buff *skb)
+++{
+++	/* truesize is stable while queued (owner_r pins it). */
+++	atomic_long_sub(skb->truesize, &psock->ingress_skb_bytes);
+++	atomic_long_sub(skb->truesize, &sk_psock_ingress_bytes);
+++}
+++
++ static bool sk_msg_try_coalesce_ok(struct sk_msg *msg, int elem_first_coalesce)
++ {
++ 	if (msg->sg.end > msg->sg.start &&
++@@ -741,7 +777,10 @@
++ 		/* The entire skb sent, clear state */
++ 		sk_psock_skb_state(psock, state, 0, 0);
++ 		skb = skb_dequeue(&psock->ingress_skb);
++-		kfree_skb(skb);
+++		if (skb) {
+++			sk_psock_ingress_uncharge(psock, skb);
+++			kfree_skb(skb);
+++		}
++ 	}
++ end:
++ 	mutex_unlock(&psock->work_mutex);
++@@ -836,6 +875,7 @@
++ 	struct sk_buff *skb;
++ 
++ 	while ((skb = skb_dequeue(&psock->ingress_skb)) != NULL) {
+++		sk_psock_ingress_uncharge(psock, skb);
++ 		skb_bpf_redirect_clear(skb);
++ 		sock_drop(psock->sk, skb);
++ 	}
++@@ -987,6 +1027,14 @@
++ 		sock_drop(from->sk, skb);
++ 		return -EIO;
++ 	}
+++	if (!sk_psock_ingress_charge(psock_other, skb)) {
+++		spin_unlock_bh(&psock_other->ingress_lock);
+++		skb_bpf_redirect_clear(skb);
+++		sock_drop(from->sk, skb);
+++		sk_psock_report_error(from, ENOBUFS);
+++		sk_psock_report_error(psock_other, ENOBUFS);
+++		return -ENOBUFS;
+++	}
++ 
++ 	skb_queue_tail(&psock_other->ingress_skb, skb);
++ 	schedule_delayed_work(&psock_other->work, 0);
++@@ -1035,6 +1083,7 @@
++ 	struct sock *sk_other;
++ 	int err = 0;
++ 	u32 len, off;
+++	bool cap_hit = false;
++ 
++ 	if (verdict == __SK_REDIRECT && skb_bpf_ingress(skb) &&
++ 	    skb_bpf_redirect_fetch(skb) == psock->sk)
++@@ -1070,9 +1119,14 @@
++ 		if (err < 0) {
++ 			spin_lock_bh(&psock->ingress_lock);
++ 			if (sk_psock_test_state(psock, SK_PSOCK_TX_ENABLED)) {
++-				skb_queue_tail(&psock->ingress_skb, skb);
++-				schedule_delayed_work(&psock->work, 0);
++-				err = 0;
+++				if (sk_psock_ingress_charge(psock, skb)) {
+++					skb_queue_tail(&psock->ingress_skb, skb);
+++					schedule_delayed_work(&psock->work, 0);
+++					err = 0;
+++				} else {
+++					err = -ENOBUFS;
+++					cap_hit = true;
+++				}
++ 			}
++ 			spin_unlock_bh(&psock->ingress_lock);
++ 			if (err < 0)
++@@ -1091,6 +1145,8 @@
++ 		sock_drop(psock->sk, skb);
++ 	}
++ 
+++	if (cap_hit)
+++		sk_psock_report_error(psock, ENOBUFS);
++ 	return err;
++ }
++ 
++--- a/include/linux/skmsg.h
+++++ b/include/linux/skmsg.h
++@@ -96,6 +96,8 @@
++ 	u32				ingress_bytes;
++ #endif
++ 	struct sk_buff_head		ingress_skb;
+++	/** @ingress_skb_bytes: Total truesize queued in ingress_skb. */
+++	atomic_long_t			ingress_skb_bytes;
++ 	struct list_head		ingress_msg;
++ 	spinlock_t			ingress_lock;
++ 	/** @msg_tot_len: Total bytes queued in ingress_msg list. */
