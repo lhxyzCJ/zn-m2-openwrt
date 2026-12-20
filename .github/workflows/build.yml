@@ -99,15 +99,20 @@ jobs:
           echo "nproc=$(nproc)"; lscpu | grep -E '^(Model name|CPU\(s\)|Thread|Core|Socket)' || true
           free -g; df -h / | tail -1
 
-      # OpenWrt 全量编译要 20–30G，标准 runner 的根分区可用空间有限，
-      # 不清盘很容易死在 "No space left on device"。
-      - name: 腾磁盘
+      # OpenWrt 全量编译要 20–30G。标准 runner 根分区通常有 80G 以上可用空间，
+      # 清理预装 SDK 本身要花 1–2 分钟，只在可用空间低于 40 GiB 时才做。
+      - name: 磁盘空间检查
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
-                      /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          sudo docker image prune -af || true
-          sudo apt-get clean
           df -h /
+          avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+          if [ "$avail_kb" -lt 41943040 ]; then
+            echo "可用空间不足 40 GiB（${avail_kb} KiB），清理预装工具..."
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+                        /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            sudo docker image prune -af || true
+            sudo apt-get clean
+            df -h /
+          fi
 
       - name: 装编译依赖
         run: |
@@ -130,6 +135,10 @@ jobs:
             echo "repo $GITHUB_SHA"
           } | tee upstream.txt
           echo "sha=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # host 工具/toolchain 缓存 key 绑到这些上游定义 + 本仓 config；
+          # 不含与 tools/toolchain 无关的包更新，避免每次上游同步都 miss。
+          cache_paths="tools toolchain include config target/linux/generic target/linux/qualcommax rules.mk"
+          echo "cache_key=$(git -C openwrt ls-tree -r HEAD $cache_paths | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: 打 ZN M2 移植补丁（含树外包 packages/*）
         run: sh apply.sh openwrt
@@ -150,6 +159,37 @@ jobs:
           # 公钥必须是私钥推出来的那一把，否则签名对不上
           openssl ec -in openwrt/private-key.pem -pubout 2>/dev/null | diff -q - openwrt/public-key.pem
           echo "key id: $(openssl ec -pubin -in openwrt/public-key.pem -outform DER 2>/dev/null | sha256sum | cut -c1-16)"
+
+      # 缓存 tools/toolchain 的安装结果与 stamp：只归档 staging_dir/{host,toolchain-*}，
+      # 以及 build_dir/{host,toolchain-*} 里少量 .prepared/.configured/.built 标记，
+      # 不归档庞大的 build_dir 对象。key 精确匹配（不设 restore-keys），避免上游
+      # tools/toolchain/include/config 变化后误用旧 stamp。
+      - name: 缓存 host 工具与 toolchain
+        uses: actions/cache@v4
+        with:
+          path: .toolchain-cache
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.upstream.outputs.cache_key }}-${{ hashFiles('configs/zn_m2.config') }}
+
+      - name: 恢复 host 工具与 toolchain 缓存
+        run: |
+          if [ -f .toolchain-cache/toolchain.tar ]; then
+            tar -C openwrt -xf .toolchain-cache/toolchain.tar
+            # OpenWrt 的 timestamp.pl/stamp 依赖 mtime；恢复后按 prepared→configured→built
+            # 顺序重新 touch，再更新 staging 里的 stamp，确保 tools/toolchain 被判定已完成。
+            for d in openwrt/build_dir/host openwrt/build_dir/toolchain-*; do
+              [ -d "$d" ] || continue
+              find "$d" -maxdepth 3 -type f -name '.prepared*' -exec touch {} + || true
+              find "$d" -maxdepth 3 -type f -name '.configured' -exec touch {} + || true
+              find "$d" -maxdepth 3 -type f -name '.built*' -exec touch {} + || true
+            done
+            for d in openwrt/staging_dir/host/stamp openwrt/staging_dir/toolchain-*/stamp; do
+              [ -d "$d" ] || continue
+              find "$d" -maxdepth 1 -type f -name '.*' -exec touch {} + || true
+            done
+            echo "已恢复缓存的 host 工具与 toolchain"
+          else
+            echo "未命中 host 工具/toolchain 缓存，正常编译"
+          fi
 
       - name: feeds 与 config
         run: |
@@ -184,13 +224,17 @@ jobs:
           restore-keys: dl-
 
       # ccache 目录：<树>/.ccache（rules.mk 的默认 CCACHE_DIR）。
-      # key 先按 upstream+config 精确命中；命中不了就退到同 upstream、再退到任意旧缓存
-      # —— ccache 自己会按内容判断单个 .o 能不能用，给错缓存也不会出错，只是白跑。
+      # key 纳入 config 与本仓补丁/文件/树外包：换补丁但 upstream/config 不变时也能
+      # 保存新编译对象（actions/cache 精确命中时不会保存新内容）；README 文档改动
+      # 不在 key 里，不会导致缓存失效。
+      # key 先按 upstream+config+本仓输入精确命中；命中不了先退到同 upstream、再退到
+      # 任意旧缓存 —— ccache 自己会按内容判断单个 .o 能不能用，给错缓存也不会出错，
+      # 只是白跑。
       - name: 缓存 ccache
         uses: actions/cache@v4
         with:
           path: openwrt/.ccache
-          key: ccache-${{ steps.upstream.outputs.sha }}-${{ hashFiles('configs/zn_m2.config') }}
+          key: ccache-${{ steps.upstream.outputs.sha }}-${{ hashFiles('configs/zn_m2.config', 'patches/**', 'files/**', 'packages/**', 'apply.sh', 'configs/feeds.conf') }}
           restore-keys: |
             ccache-${{ steps.upstream.outputs.sha }}-
             ccache-
@@ -219,6 +263,15 @@ jobs:
           build package/cleanup
           build package/compile
           build package/index
+
+      - name: ccache 统计
+        if: always() && !cancelled()
+        run: |
+          ccache_bin=openwrt/staging_dir/host/bin/ccache
+          if [ -x "$ccache_bin" ]; then
+            CCACHE_DIR="$PWD/openwrt/.ccache" "$ccache_bin" -s || true
+            du -sh openwrt/.ccache 2>/dev/null || true
+          fi
 
       - name: 校验固件里的包
         if: steps.meta.outputs.mode == 'firmware'
@@ -269,6 +322,30 @@ jobs:
           find bin -name 'kernel-*.apk' -print
           echo "apk 数量: $(find bin -name '*.apk' | wc -l)"
           find bin/packages -maxdepth 3 -name 'packages.adb' -print | head
+
+      - name: 准备 host 工具与 toolchain 缓存
+        run: |
+          rm -rf .toolchain-cache
+          mkdir -p .toolchain-cache
+          cd openwrt
+          if [ -d staging_dir/host ] && compgen -G 'staging_dir/toolchain-*' >/dev/null; then
+            set -- staging_dir/host staging_dir/toolchain-*
+            : > /tmp/toolchain-stamps.list
+            for d in build_dir/host build_dir/toolchain-*; do
+              [ -d "$d" ] || continue
+              find "$d" -maxdepth 3 -type f \
+                \( -name '.prepared*' -o -name '.configured' -o -name '.built*' \) \
+                >> /tmp/toolchain-stamps.list
+            done
+            if [ -s /tmp/toolchain-stamps.list ]; then
+              tar -cf ../.toolchain-cache/toolchain.tar "$@" -T /tmp/toolchain-stamps.list
+            else
+              tar -cf ../.toolchain-cache/toolchain.tar "$@"
+            fi
+            echo "toolchain cache: $(du -h ../.toolchain-cache/toolchain.tar | cut -f1)"
+          else
+            echo "staging_dir 不完整，跳过工具链缓存"
+          fi
 
       - name: 打包产物
         run: |
