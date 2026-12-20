@@ -137,7 +137,7 @@ jobs:
           echo "sha=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # host 工具/toolchain 缓存 key 绑到这些上游定义 + 本仓 config；
           # 不含与 tools/toolchain 无关的包更新，避免每次上游同步都 miss。
-          cache_paths="tools toolchain include config target/linux/generic target/linux/qualcommax scripts rules.mk"
+          cache_paths="Makefile tools toolchain include config target/linux/generic target/linux/qualcommax scripts rules.mk"
           echo "cache_key=$(git -C openwrt ls-tree -r HEAD $cache_paths | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: 打 ZN M2 移植补丁（含树外包 packages/*）
@@ -169,7 +169,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .toolchain-cache
-          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.upstream.outputs.cache_key }}-${{ hashFiles('configs/zn_m2.config', 'patches/**', 'apply.sh') }}
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.upstream.outputs.cache_key }}-${{ hashFiles('configs/zn_m2.config', 'patches/**', 'apply.sh', '.github/workflows/build.yml') }}
 
       - name: 恢复 host 工具与 toolchain 缓存
         run: |
