@@ -24,8 +24,10 @@ licensed under MITNC-1.0 (see `LICENSE`):
 - `patches/**` — patches against the OpenWrt tree. OpenWrt is
   `GPL-2.0-only` by default (see OpenWrt `COPYING`); each patch follows the
   license of the files it modifies:
-  - `patches/0003` adds a device-tree file whose own SPDX tag is
-    `GPL-2.0-or-later OR MIT`.
+  - `patches/0003` adds a device-tree file and `patches/0011` overrides
+    its CPU OPP masks; the file's own SPDX tag is
+    `GPL-2.0-or-later OR MIT`. The OPP mask override follows the
+    upstream IPQ6018 CPUFreq NVMEM approach used by community trees.
   - `patches/0006` and `patches/0007` are qca_edma/qca_ppe patches by
     Julius Bairaktaris. `patches/0006` touches both `GPL-2.0-only` files
     (`qca_edma.c`, `qca_edma.h`) and `GPL-2.0-or-later OR MIT` files

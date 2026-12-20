@@ -1,0 +1,34 @@
+diff --git a/target/linux/qualcommax/dts/ipq6018-m2.dts b/target/linux/qualcommax/dts/ipq6018-m2.dts
+--- a/target/linux/qualcommax/dts/ipq6018-m2.dts
++++ b/target/linux/qualcommax/dts/ipq6018-m2.dts
+@@ -270,3 +270,30 @@
+ &q6_region {
+ 	reg = <0x0 0x4ab00000 0x0 0x3700000>;
+ };
++
++/*
++ * ZN-M2 使用固定 CPU SMPS，无法调压；把上游 IPQ6018 OPP 表中
++ * 1.32–1.8 GHz 档位的 supported-hw mask 放开给 IPQ6000（0x4），
++ * 由 cpufreq performance governor 直接运行最高频。
++ */
++&cpu_opp_table {
++	opp-1320000000 {
++		opp-supported-hw = <0xf>;
++	};
++
++	opp-1440000000 {
++		opp-supported-hw = <0xf>;
++	};
++
++	opp-1512000000 {
++		opp-supported-hw = <0xf>;
++	};
++
++	opp-1608000000 {
++		opp-supported-hw = <0xf>;
++	};
++
++	opp-1800000000 {
++		opp-supported-hw = <0xf>;
++	};
++};
