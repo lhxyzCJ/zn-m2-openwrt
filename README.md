@@ -11,8 +11,12 @@
 本仓是补丁覆盖层，不是完整 OpenWrt 树。CI 每次从 `openwrt/openwrt` 的 `main`
 拉取最新源码，再应用 `patches/`；`upstream` 输入可填分支/tag/SHA 做可复现构建。
 
-2026-12-14 的验证基准是 `bce80a4b28e4d5cbf42b99433bf2d1563764ee4f`
-（Linux 6.18.67、mac80211 backports 7.2-r22）。该基准已包含：
+2026-12-20 的验证基准是 `2d24f29baa2b547fe03f7d55e6374b34758cefb6`
+（Linux 6.18.68、mac80211 backports 7.2-r22）。该基准已包含：
+
+- Linux 6.18.68 的常规更新，以及 qualcommax 修复 IPQ6018 port 5
+  (uniphy1) 在 SGMII 速率下的时钟源选择（4aa9595e80a、0a128f45e7d），
+  避免 bootloader 遗留的 RX serdes 时钟导致出向帧损坏/降速；
 
 - IPQ6018 CPRv4/cpufreq 修复：上游把 CPR 控制器默认 disabled，只有 MP5496
   板子才启用；没有 MP5496 的板子（包括 ZN-M2）走只调频路径，不再因为缺
