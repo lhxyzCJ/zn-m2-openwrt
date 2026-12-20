@@ -22,13 +22,18 @@ licensed under MITNC-1.0 (see `LICENSE`):
 ## Upstream-derived / third-party material (not MITNC-1.0)
 
 - `patches/**` — patches against the OpenWrt tree. OpenWrt is
-  `GPL-2.0-only` (see OpenWrt `COPYING`). Existing patches under this
-  directory therefore remain under GPL-2.0-only, except that the new
-  device-tree file added by `patches/0003` carries its own SPDX tag
-  `GPL-2.0-or-later OR MIT`. `patches/0006` and `patches/0007` are
-  qca_edma patches by Julius Bairaktaris against a `GPL-2.0-only` driver.
-  `patches/0008` and `patches/0009` modify `GPL-2.0-only` OpenWrt build
-  files and are distributed under GPL-2.0-only.
+  `GPL-2.0-only` by default (see OpenWrt `COPYING`); each patch follows the
+  license of the files it modifies:
+  - `patches/0003` adds a device-tree file whose own SPDX tag is
+    `GPL-2.0-or-later OR MIT`.
+  - `patches/0006` and `patches/0007` are qca_edma/qca_ppe patches by
+    Julius Bairaktaris. `patches/0006` touches both `GPL-2.0-only` files
+    (`qca_edma.c`, `qca_edma.h`) and `GPL-2.0-or-later OR MIT` files
+    (`qca_ppe.h`, `qca_ppe_flow.c`, `include/linux/qca_edma.h`);
+    `patches/0007` touches the `GPL-2.0-only` qca_edma files.
+  - `patches/0008` modifies OpenWrt's `tools/cmake/Makefile` (GPLv2 /
+    GPL-2.0-only); `patches/0009` modifies `toolchain/gcc/common.mk`
+    (`GPL-2.0-or-later`).
 - `files/package/kernel/mac80211/patches/**` — patches against OpenWrt's
   mac80211 backports (`GPL-2.0-only`; Linux/mac80211/ath11k sources are
   GPL-2.0-only). Patch authors and upstream postings retain their notices;
@@ -38,11 +43,13 @@ licensed under MITNC-1.0 (see `LICENSE`):
   xmurp-ua. It is not covered by MITNC-1.0 and retains its upstream GPL
   terms.
 - `refs/**` — reference copies of upstream OpenWrt/Linux files and dumps.
-  Each file retains its original license/SPDX tag (for example DTS files
-  are `GPL-2.0-or-later OR MIT`, `GPL-2.0+ OR BSD-3-Clause` or
-  `GPL-2.0+`; `refs/upstream-dumps/dtctool/**` comes from the Debian
+  Many carry their original SPDX tags (for example DTS files are
+  `GPL-2.0-or-later OR MIT`, `GPL-2.0+ OR BSD-3-Clause` or `GPL-2.0+`);
+  other generated or dumped files have no explicit SPDX header but remain
+  upstream-derived reference material under their source terms.
+  `refs/upstream-dumps/dtctool/**` comes from the Debian
   `device-tree-compiler` package; `refs/example-resolved.config` is a
-  generated OpenWrt configuration).
+  generated OpenWrt configuration.
 - `files/package/firmware/ipq-wifi/src/board-zn_m2.bin.ipq6018` — vendor
   board-data binary; not authored for this project and not covered by
   MITNC-1.0. Its licensing/redistribution terms are not determined here.
