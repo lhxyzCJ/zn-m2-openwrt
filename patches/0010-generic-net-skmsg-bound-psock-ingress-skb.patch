@@ -2,7 +2,7 @@ diff --git a/target/linux/generic/pending-6.18/990-net-skmsg-bound-psock-ingress
 new file mode 100644
 --- /dev/null
 +++ b/target/linux/generic/pending-6.18/990-net-skmsg-bound-psock-ingress-skb.patch
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,213 @@
 +From: lhxyzCJ <88960689+lhxyzCJ@users.noreply.github.com>
 +Date: Sun, 20 Dec 2026 22:30:00 +0800
 +Subject: [PATCH] net: skmsg: bound psock ingress_skb queue memory
@@ -16,43 +16,70 @@ new file mode 100644
 +RSS or TCP memory limits.
 +
 +Track the truesize of skbs queued on each psock ingress_skb and globally.
-+Reject new redirects once a single psock queues 4 MiB or all psocks queue
-+32 MiB, drop the offending skb and report ENOBUFS on both sockets so the
-+owner can close the connection. Keep SK_PSOCK_TX_ENABLED set so already
-+queued skbs can still drain when the target becomes writable, and release
-+the accounting in both the backlog and teardown paths. The per-socket
-+limit keeps one stalled connection from consuming the global budget and
++The defaults are 16 MiB per psock and 64 MiB globally, and both limits
++are runtime tunable through the net.core.sk_psock_ingress_max and
++net.core.sk_psock_ingress_global_max sysctls (in bytes, 64 KiB to 1 GiB).
++Reject new redirects once a psock or the global total exceeds its limit,
++drop the offending skb and report ENOBUFS on both sockets so the owner
++can close the connection. Keep SK_PSOCK_TX_ENABLED set so already queued
++skbs can still drain when the target becomes writable, and release the
++accounting in both the backlog and teardown paths. The per-socket limit
++keeps one stalled connection from consuming the global budget and
 +causing unrelated connections to fail.
 +
 +Signed-off-by: lhxyzCJ <88960689+lhxyzCJ@users.noreply.github.com>
 +---
++--- a/include/linux/skmsg.h
+++++ b/include/linux/skmsg.h
++@@ -96,6 +96,8 @@
++ 	u32				ingress_bytes;
++ #endif
++ 	struct sk_buff_head		ingress_skb;
+++	/** @ingress_skb_bytes: Total truesize queued in ingress_skb. */
+++	atomic_long_t			ingress_skb_bytes;
++ 	struct list_head		ingress_msg;
++ 	spinlock_t			ingress_lock;
++ 	/** @msg_tot_len: Total bytes queued in ingress_msg list. */
++@@ -436,6 +438,10 @@
++ struct sk_psock *sk_psock_init(struct sock *sk, int node);
++ void sk_psock_stop(struct sk_psock *psock);
++ 
+++/* Tunables for ingress_skb redirect queue truesize limits, in bytes. */
+++extern unsigned long sk_psock_ingress_max;
+++extern unsigned long sk_psock_ingress_global_max;
+++
++ #if IS_ENABLED(CONFIG_BPF_STREAM_PARSER)
++ int sk_psock_init_strp(struct sock *sk, struct sk_psock *psock);
++ void sk_psock_start_strp(struct sock *sk, struct sk_psock *psock);
 +--- a/net/core/skmsg.c
 ++++ b/net/core/skmsg.c
-+@@ -10,6 +10,42 @@
++@@ -10,6 +10,44 @@
 + #include <net/tls.h>
 + #include <trace/events/sock.h>
 + 
 ++/* Cap the truesize of skbs queued on psock ingress_skb queues. Redirect
 ++ * cannot backpressure the source socket, so a slow receiver used to grow these
-++ * queues without bound. Limit each psock to 4 MiB and all psocks to 32 MiB;
-++ * keep TX_ENABLED so already queued skbs can still drain when the target
-++ * becomes writable.
+++ * queues without bound. Limit each psock and all psocks in total; both limits
+++ * are tunable through net.core sysctls. Keep TX_ENABLED so already queued skbs
+++ * can still drain when the target becomes writable.
 ++ */
-++#define SK_PSOCK_INGRESS_PER_SOCK_MAX	(4UL * 1024 * 1024)
-++#define SK_PSOCK_INGRESS_GLOBAL_MAX	(32UL * 1024 * 1024)
+++unsigned long sk_psock_ingress_max = 16UL * 1024 * 1024;
+++unsigned long sk_psock_ingress_global_max = 64UL * 1024 * 1024;
 ++
 ++static atomic_long_t sk_psock_ingress_bytes;
 ++
 ++static bool sk_psock_ingress_charge(struct sk_psock *psock, struct sk_buff *skb)
 ++{
+++	unsigned long sock_max = READ_ONCE(sk_psock_ingress_max);
+++	unsigned long global_max = READ_ONCE(sk_psock_ingress_global_max);
 ++	long sock_used, global_used;
 ++
 ++	sock_used = atomic_long_add_return(skb->truesize,
 ++					   &psock->ingress_skb_bytes);
 ++	global_used = atomic_long_add_return(skb->truesize,
 ++					     &sk_psock_ingress_bytes);
-++	if (sock_used > SK_PSOCK_INGRESS_PER_SOCK_MAX ||
-++	    global_used > SK_PSOCK_INGRESS_GLOBAL_MAX) {
+++	if ((unsigned long)sock_used > sock_max ||
+++	    (unsigned long)global_used > global_max) {
 ++		atomic_long_sub(skb->truesize, &psock->ingress_skb_bytes);
 ++		atomic_long_sub(skb->truesize, &sk_psock_ingress_bytes);
 ++		return false;
@@ -71,7 +98,7 @@ new file mode 100644
 + static bool sk_msg_try_coalesce_ok(struct sk_msg *msg, int elem_first_coalesce)
 + {
 + 	if (msg->sg.end > msg->sg.start &&
-+@@ -741,7 +777,10 @@
++@@ -741,7 +779,10 @@
 + 		/* The entire skb sent, clear state */
 + 		sk_psock_skb_state(psock, state, 0, 0);
 + 		skb = skb_dequeue(&psock->ingress_skb);
@@ -83,7 +110,7 @@ new file mode 100644
 + 	}
 + end:
 + 	mutex_unlock(&psock->work_mutex);
-+@@ -836,6 +875,7 @@
++@@ -836,6 +877,7 @@
 + 	struct sk_buff *skb;
 + 
 + 	while ((skb = skb_dequeue(&psock->ingress_skb)) != NULL) {
@@ -91,7 +118,7 @@ new file mode 100644
 + 		skb_bpf_redirect_clear(skb);
 + 		sock_drop(psock->sk, skb);
 + 	}
-+@@ -987,6 +1027,14 @@
++@@ -987,6 +1029,14 @@
 + 		sock_drop(from->sk, skb);
 + 		return -EIO;
 + 	}
@@ -106,7 +133,7 @@ new file mode 100644
 + 
 + 	skb_queue_tail(&psock_other->ingress_skb, skb);
 + 	schedule_delayed_work(&psock_other->work, 0);
-+@@ -1035,6 +1083,7 @@
++@@ -1035,6 +1085,7 @@
 + 	struct sock *sk_other;
 + 	int err = 0;
 + 	u32 len, off;
@@ -114,7 +141,7 @@ new file mode 100644
 + 
 + 	if (verdict == __SK_REDIRECT && skb_bpf_ingress(skb) &&
 + 	    skb_bpf_redirect_fetch(skb) == psock->sk)
-+@@ -1070,9 +1119,14 @@
++@@ -1070,9 +1121,14 @@
 + 		if (err < 0) {
 + 			spin_lock_bh(&psock->ingress_lock);
 + 			if (sk_psock_test_state(psock, SK_PSOCK_TX_ENABLED)) {
@@ -132,7 +159,7 @@ new file mode 100644
 + 			}
 + 			spin_unlock_bh(&psock->ingress_lock);
 + 			if (err < 0)
-+@@ -1091,6 +1145,8 @@
++@@ -1091,6 +1147,8 @@
 + 		sock_drop(psock->sk, skb);
 + 	}
 + 
@@ -141,14 +168,51 @@ new file mode 100644
 + 	return err;
 + }
 + 
-+--- a/include/linux/skmsg.h
-++++ b/include/linux/skmsg.h
-+@@ -96,6 +96,8 @@
-+ 	u32				ingress_bytes;
++--- a/net/core/sysctl_net_core.c
+++++ b/net/core/sysctl_net_core.c
++@@ -11,6 +11,7 @@
++ #include <linux/sysctl.h>
++ #include <linux/module.h>
++ #include <linux/socket.h>
+++#include <linux/skmsg.h>
++ #include <linux/netdevice.h>
++ #include <linux/ratelimit.h>
++ #include <linux/vmalloc.h>
++@@ -36,6 +37,10 @@
++ static int max_skb_frags = MAX_SKB_FRAGS;
++ static int min_mem_pcpu_rsv = SK_MEMORY_PCPU_RESERVE;
++ static int netdev_budget_usecs_min = 2 * USEC_PER_SEC / HZ;
+++#if IS_ENABLED(CONFIG_NET_SOCK_MSG)
+++static unsigned long min_psock_ingress = 64UL * 1024;
+++static unsigned long max_psock_ingress = 1UL << 30;
+++#endif
++ 
++ static int net_msg_warn;	/* Unused, but still a sysctl */
++ 
++@@ -481,6 +486,26 @@
++ 		.extra2		= &bpf_jit_limit_max,
++ 	},
 + #endif
-+ 	struct sk_buff_head		ingress_skb;
-++	/** @ingress_skb_bytes: Total truesize queued in ingress_skb. */
-++	atomic_long_t			ingress_skb_bytes;
-+ 	struct list_head		ingress_msg;
-+ 	spinlock_t			ingress_lock;
-+ 	/** @msg_tot_len: Total bytes queued in ingress_msg list. */
+++#if IS_ENABLED(CONFIG_NET_SOCK_MSG)
+++	{
+++		.procname	= "sk_psock_ingress_max",
+++		.data		= &sk_psock_ingress_max,
+++		.maxlen		= sizeof(unsigned long),
+++		.mode		= 0644,
+++		.proc_handler	= proc_doulongvec_minmax,
+++		.extra1		= &min_psock_ingress,
+++		.extra2		= &max_psock_ingress,
+++	},
+++	{
+++		.procname	= "sk_psock_ingress_global_max",
+++		.data		= &sk_psock_ingress_global_max,
+++		.maxlen		= sizeof(unsigned long),
+++		.mode		= 0644,
+++		.proc_handler	= proc_doulongvec_minmax,
+++		.extra1		= &min_psock_ingress,
+++		.extra2		= &max_psock_ingress,
+++	},
+++#endif
++ 	{
++ 		.procname	= "netdev_tstamp_prequeue",
++ 		.data		= &net_hotdata.tstamp_prequeue,

@@ -35,7 +35,8 @@ licensed under MITNC-1.0 (see `LICENSE`):
     GPL-2.0-only); `patches/0009` modifies `toolchain/gcc/common.mk`
     (`GPL-2.0-or-later`).
   - `patches/0010` adds an OpenWrt generic kernel pending patch for
-    `net/core/skmsg.c` (`GPL-2.0-only`).
+    `net/core/skmsg.c`, `net/core/sysctl_net_core.c`, and
+    `include/linux/skmsg.h` (`GPL-2.0-only`).
 - `files/package/kernel/mac80211/patches/**` — patches against OpenWrt's
   mac80211 backports (`GPL-2.0-only`; Linux/mac80211/ath11k sources are
   GPL-2.0-only). Patch authors and upstream postings retain their notices;
