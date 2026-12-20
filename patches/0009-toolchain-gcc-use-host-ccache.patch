@@ -1,0 +1,13 @@
+diff --git a/toolchain/gcc/common.mk b/toolchain/gcc/common.mk
+index 59c6fb6..b5e6532 100644
+--- a/toolchain/gcc/common.mk
++++ b/toolchain/gcc/common.mk
+@@ -87,6 +87,8 @@ endif
+ 
+ GCC_CONFIGURE:= \
+ 	SHELL="$(BASH)" \
++	CC="$(HOSTCC)" \
++	CXX="$(HOSTCXX)" \
+ 	$(HOST_SOURCE_DIR)/configure \
+ 		--with-bugurl=$(BUGURL) \
+ 		--with-pkgversion="$(PKGVERSION)" \

@@ -1,0 +1,18 @@
+diff --git a/tools/cmake/Makefile b/tools/cmake/Makefile
+index 3bec1e4..ac2b2a6 100644
+--- a/tools/cmake/Makefile
++++ b/tools/cmake/Makefile
+@@ -22,9 +22,11 @@ HOST_CONFIGURE_PARALLEL:=1
+ 
+ include $(INCLUDE_DIR)/host-build.mk
+ 
++# tools/cmake is built before OpenWrt's own ccache, but CONFIG_CCACHE already
++# wraps HOSTCC/HOSTCXX with the build-dependency ccache available on PATH.
+ HOST_CONFIGURE_VARS += \
+-	CC="$(HOSTCC_NOCACHE)" \
+-	CXX="$(HOSTCXX_NOCACHE)" \
++	CC="$(HOSTCC)" \
++	CXX="$(HOSTCXX)" \
+ 	MAKEFLAGS="$(HOST_JOBS)" \
+ 	CXXFLAGS="$(HOST_CFLAGS)" \
+ 	MAKE="$(STAGING_DIR_HOST)/bin/ninja"
