@@ -16,6 +16,10 @@ licensed under MITNC-1.0 (see `LICENSE`):
 - `README.md`
 - `CHANGELOG.md`
 - `files/rootfs/**`
+- `packages/mihomo-bin/Makefile`
+- `packages/mihomo-bin/files/**`
+- `packages/cloudflared-bin/Makefile`
+- `packages/cloudflared-bin/files/**`
 
 `LICENSE`, `NOTICE` and `LICENSES/**` are license/notice files.
 
@@ -47,6 +51,22 @@ licensed under MITNC-1.0 (see `LICENSE`):
   `MODULE_LICENSE("GPL")`; original author Haonan Chen, derived from
   xmurp-ua. It is not covered by MITNC-1.0 and retains its upstream GPL
   terms.
+- MetaCubeX mihomo v1.19.35 binary installed by `packages/mihomo-bin` —
+  downloaded at build time from the official release asset
+  `mihomo-linux-arm64-v1.19.35.gz`
+  (<https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35>); the
+  binary itself is not stored in this repository. At that tag the
+  upstream `LICENSE` and README state GPL-3.0 (`LICENSES/GPL-3.0.txt`);
+  the repository's current `main` branch is unrelated MIT code. The
+  package Makefile and init script are original MITNC-1.0 files (listed
+  above).
+- Cloudflare cloudflared 2026.12.2 binary installed by
+  `packages/cloudflared-bin` — downloaded at build time from the official
+  release asset `cloudflared-linux-arm64`
+  (<https://github.com/cloudflare/cloudflared/releases/tag/2026.12.2>);
+  the binary itself is not stored in this repository and is distributed
+  under Apache-2.0 (`LICENSES/Apache-2.0.txt`). The package Makefile and
+  init script are original MITNC-1.0 files (listed above).
 - `refs/**` — reference copies of upstream OpenWrt/Linux files and dumps.
   Many carry their original SPDX tags (for example DTS files are
   `GPL-2.0-or-later OR MIT`, `GPL-2.0+ OR BSD-3-Clause` or `GPL-2.0+`);
@@ -59,6 +79,7 @@ licensed under MITNC-1.0 (see `LICENSE`):
   board-data binary; not authored for this project and not covered by
   MITNC-1.0. Its licensing/redistribution terms are not determined here.
 
-The full GNU GPL version 2 text is included at `LICENSES/GPL-2.0.txt`.
-Nothing in this repository strips or replaces any upstream copyright or
-license notice.
+The full GNU GPL version 2 text is included at `LICENSES/GPL-2.0.txt`,
+the GNU GPL version 3 text at `LICENSES/GPL-3.0.txt`, and the Apache
+License 2.0 text at `LICENSES/Apache-2.0.txt`. Nothing in this repository
+strips or replaces any upstream copyright or license notice.

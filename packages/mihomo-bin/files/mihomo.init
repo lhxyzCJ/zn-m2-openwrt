@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+START=99
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/bin/mihomo -d /etc/mihomo -f /etc/mihomo/config.yaml
+	procd_set_param env GOGC=100 GOMEMLIMIT=64MiB
+	procd_set_param respawn 3600 5 0
+	procd_set_param limits nofile=16384
+	procd_close_instance
+}
