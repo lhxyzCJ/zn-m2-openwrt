@@ -226,7 +226,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: openwrt/dl
-          key: dl-${{ hashFiles('configs/zn_m2.config') }}-${{ steps.upstream.outputs.sha }}
+          key: dl-${{ hashFiles('configs/zn_m2.config', 'packages/**') }}-${{ steps.upstream.outputs.sha }}
           restore-keys: dl-
 
       # ccache 目录：<树>/.ccache（rules.mk 的默认 CCACHE_DIR）。
@@ -308,6 +308,66 @@ jobs:
           ls bin/targets/qualcommax/ipq60xx/*zn_m2*sysupgrade* >/dev/null
           # FIT 配置名必须和 u-boot 挑的 config@cp03-c1 对上，否则刷进去起不来
           grep -q 'config@cp03-c1' bin/targets/qualcommax/ipq60xx/*zn_m2*initramfs-uImage.itb
+
+          # 树外包二进制必须经 OpenWrt RSTRIP 后进 rootfs；只按字节体积判断
+          # （sstrip 后不依赖 file/readelf 文本输出），未选中该包时跳过。
+          check_rootfs_bin() {
+            local pkg="$1" bin="$2" limit_mb="$3"
+            local found=0 f size
+            grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || return 0
+            for f in build_dir/target-*/root-*/usr/bin/${bin}; do
+              [ -f "$f" ] || continue
+              found=1
+              size=$(stat -c %s "$f")
+              if [ "$size" -ge $((limit_mb * 1000000)) ]; then
+                echo "::error title=${bin} 体积未通过 RSTRIP 守卫::${f} = ${size} 字节（应 < ${limit_mb}MB）"
+                exit 1
+              fi
+              echo "rootfs ${bin}: $(basename "$f") = ${size} 字节（< ${limit_mb}MB）"
+            done
+            if [ "$found" -eq 0 ]; then
+              echo "::error title=rootfs 缺少 ${bin}::.config 选中 ${pkg}，但 build_dir/target-*/root-*/usr/bin/${bin} 不存在"
+              exit 1
+            fi
+          }
+          check_rootfs_bin mihomo-bin mihomo 60
+          check_rootfs_bin cloudflared-bin cloudflared 30
+
+          # sysupgrade 镜像体积守卫：squashfs-sysupgrade.bin 不超过 60MiB（字节）。
+          image_count=0
+          for img in bin/targets/qualcommax/ipq60xx/*zn_m2*squashfs*sysupgrade.bin; do
+            [ -f "$img" ] || continue
+            image_count=$((image_count + 1))
+            size=$(stat -c %s "$img")
+            limit=$((60 * 1024 * 1024))
+            if [ "$size" -gt "$limit" ]; then
+              echo "::error title=sysupgrade 镜像超过 60MiB::$(basename "$img") = ${size} 字节 > ${limit}"
+              exit 1
+            fi
+            echo "sysupgrade 镜像 $(basename "$img"): ${size} 字节（<= 60MiB）"
+          done
+          if [ "$image_count" -eq 0 ]; then
+            echo "::error title=缺少 zn_m2 squashfs-sysupgrade.bin::bin/targets/qualcommax/ipq60xx/*zn_m2*squashfs*sysupgrade.bin 无匹配"
+            exit 1
+          fi
+
+          # 体积压缩依赖 squashfs xz：优先查实际内核 .config，退回 generic/config-6.18；
+          # 两者都不存在时跳过，避免未来内核版本升级时误报。
+          xz_cfg=
+          for cfg in build_dir/target-*/linux-qualcommax_ipq60xx/linux-*/.config target/linux/generic/config-6.18; do
+            [ -f "$cfg" ] || continue
+            xz_cfg="$cfg"
+            break
+          done
+          if [ -n "$xz_cfg" ]; then
+            if ! grep -qx 'CONFIG_SQUASHFS_XZ=y' "$xz_cfg"; then
+              echo "::error title=SquashFS 未启用 XZ::${xz_cfg} 缺少 CONFIG_SQUASHFS_XZ=y"
+              exit 1
+            fi
+            echo "SquashFS XZ: ${xz_cfg} 含 CONFIG_SQUASHFS_XZ=y"
+          else
+            echo "::warning::未找到内核 .config 或 target/linux/generic/config-6.18，跳过 SQUASHFS_XZ 断言"
+          fi
 
       - name: 校验 packages
         if: steps.meta.outputs.mode == 'packages'

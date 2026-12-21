@@ -58,8 +58,11 @@ licensed under MITNC-1.0 (see `LICENSE`):
   binary itself is not stored in this repository. At that tag the
   upstream `LICENSE` and README state GPL-3.0 (`LICENSES/GPL-3.0.txt`);
   the repository's current `main` branch is unrelated MIT code. The
-  package Makefile and init script are original MITNC-1.0 files (listed
-  above).
+  v1.19.35 README also states that downstream projects not affiliated
+  with MetaCubeX shall not contain the word `mihomo` in their names;
+  this repository's project is named ZN-M2, and `mihomo` appears here
+  only as the upstream binary/package file-name identifier. The package
+  Makefile and init script are original MITNC-1.0 files (listed above).
 - Cloudflare cloudflared 2026.12.2 binary installed by
   `packages/cloudflared-bin` — downloaded at build time from the official
   release asset `cloudflared-linux-arm64`

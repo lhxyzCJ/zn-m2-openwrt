@@ -37,6 +37,7 @@ endef
 
 define Package/cloudflared-bin/conffiles
 /etc/cloudflared/
+/etc/sysconfig/cloudflared
 endef
 
 define Build/Prepare
