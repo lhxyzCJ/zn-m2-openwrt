@@ -408,9 +408,9 @@ jobs:
           set -euo pipefail
           # --limit 1000 一次拉全，避免默认 30 条分页漏掉更旧的 Release。
           # 以 createdAt 为主序、tagName 为次序，reverse 成最新在前；前 3 个保留，其余待删。
-          # 列表获取/排序失败直接让步骤失败。
-          victims=$(gh release list --limit 1000 --json tagName,createdAt \
-            --jq 'sort_by([.createdAt, .tagName]) | reverse | .[3:] | .[].tagName') || {
+          # 输出 TSV：tagName<TAB>isDraft；列表获取/排序失败直接让步骤失败。
+          victims=$(gh release list --limit 1000 --json tagName,createdAt,isDraft \
+            --jq 'sort_by([.createdAt, .tagName]) | reverse | .[3:] | .[] | [.tagName, (.isDraft | tostring)] | @tsv') || {
             echo "::error::获取 Release 列表失败，不做清理"
             exit 1
           }
@@ -420,14 +420,24 @@ jobs:
           fi
           # 单条删除失败继续清理其余旧 Release，最后统一非零退出（避免一条卡住全部清理）。
           failed=0
-          while IFS= read -r tag; do
+          while IFS=$'\t' read -r tag draft; do
             [ -n "$tag" ] || continue
-            if gh release delete "$tag" --yes --cleanup-tag; then
-              echo "已删除旧 Release: $tag"
+            # Draft 没有远端 tag：--cleanup-tag 删不存在的 ref 会返回 422 使整条命令失败，
+            # 所以 Draft 只删 Release 本身，不带 --cleanup-tag。
+            if [ "$draft" = true ]; then
+              if ! gh release delete "$tag" --yes; then
+                echo "::warning::删除 Release 失败: $tag"
+                failed=1
+                continue
+              fi
             else
-              echo "::warning::删除 Release 失败: $tag"
-              failed=1
+              if ! gh release delete "$tag" --yes --cleanup-tag; then
+                echo "::warning::删除 Release 失败: $tag"
+                failed=1
+                continue
+              fi
             fi
+            echo "已删除旧 Release: $tag"
           done <<< "$victims"
           if [ "$failed" -ne 0 ]; then
             echo "::error::存在删除失败的旧 Release"
