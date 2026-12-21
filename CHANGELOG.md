@@ -1,5 +1,107 @@
 # ZN-M2 固件 Changelog
 
+## 2026.12.21-0449
+
+- Release：<https://github.com/lhxyzCJ/zn-m2-openwrt/releases/tag/zn-m2-2026.12.21-0449>
+- 构建 commit：`2584ed7a415641b984cfb1f09e19a86976283b69`
+- 上游：`openwrt/openwrt@56161168d7f28346aaa11e87ee225c27f3d1a9c2`
+  （Linux 6.18.68，mac80211 backports 7.2-r22）
+- 内核：`6.18.68~5f43da6c02129ae150d778d56f0db38d-r1`
+- 系统镜像：`openwrt-qualcommax-ipq60xx-zn_m2-squashfs-sysupgrade.bin`
+  - 17,008,886 bytes
+  - SHA256 `237b6785aca73db8798cbd7f968c238470a91192c17dd2b90f65e9710adff63d`
+
+### 变更
+
+#### 跟随上游 6.18.68
+
+- 上游基准从 `6.18.67` 更新到 `6.18.68`
+  （`openwrt/openwrt@56161168d7f2`），补丁在新基准上验证可干净应用。
+- mac80211 backports 仍为 `7.2-r22`；ath11k 不再依赖 `kmod-ath`，
+  镜像/manifest 中无 `kmod-ath`。
+
+#### 内存优化补丁
+
+- **ath11k 980：RXDMA rings 使用私有 page_frag 缓存**
+  - 来自 OpenWrt PR #27477（Mark Ruvald Pedersen / Sahil Bakshi）。
+  - 每个 RXDMA ring 独立 `page_frag_cache`，隔离跨 ring/CE 的长生命周期
+    32 KiB 页；空 skb 对齐由无效的 `skb_pull()` 改为 `skb_reserve()`。
+  - PR 在 IPQ9574/QCN9074 444MB 上实测 `MemAvailable +67.8MB`。
+
+- **ath11k 981：RXDMA monitor buffer 延迟分配**
+  - 来自 OpenWrt PR #27480（Sahil Bakshi）。
+  - `rxdma_mon_buf_ring` 的 4096 个 skb 不再在 pdev 初始化阶段预分配，
+    改为 monitor 模式启动时按需分配，停止/重启复用，pdev teardown 释放。
+  - PR 在 444MB 设备上空闲 `MemAvailable +36.8MB`；本仓已有 957 小环，
+    实际空闲收益较小，但避免 monitor 未启用时的常驻占用。
+
+- **mac80211 306：TXQ 内存上限按 RAM 缩放**
+  - 来自 OpenWrt PR #25733（Hsiu-Chi Tsai）。
+  - 每个 wiphy 的默认 `txq_memory_limit` 限制为
+    `min(原默认, totalram / 32)`；ZN-M2 `MemTotal` 约 417MB，VHT radio
+    默认上限由 16MiB 降到约 13MiB，降低有线到 Wi-Fi 泛洪时的峰值排队内存。
+
+- **内核 psock ingress_skb 队列内存上限（patch 0010）**
+  - `sk_psock_skb_redirect()` 排入目标 psock `ingress_skb` 的 skb 增加
+    truesize 记账与上限，防止慢/卡死接收端把 skb 页无限固定在不可回收
+    内核内存中。
+  - 默认上限：单 psock `16 MiB`、全局 `64 MiB`；通过
+    `net.core.sk_psock_ingress_max` 与
+    `net.core.sk_psock_ingress_global_max`（字节，64 KiB–1 GiB）
+    可在运行时调整，无需重编。
+  - 超限时丢弃该 skb 并向两端报告 `ENOBUFS`，同时保留
+    `SK_PSOCK_TX_ENABLED` 以便既有 backlog 继续排空。
+
+#### CPU 频率解锁至 1.8 GHz
+
+- 新增 `0011-qualcommax-ipq6018-m2-unlock-cpu-frequencies.patch`，
+  将 ZN-M2 `cpu_opp_table` 的 1320/1440/1512/1608/1800 MHz 档位
+  `supported-hw` mask 放开为 `0xf`，让 `qcom-cpufreq-nvmem`（IPQ6000
+  versions=0x4）暴露完整 IPQ6018 OPP 表至 1.8 GHz。
+- ZN-M2 使用固定 CPU SMPS、无电压调节；`/etc/rc.local` 的
+  performance governor 会锁定到最高可用 OPP。
+- 已实机验证：四核均运行在 `1800000 kHz`，可用档位
+  `864000–1800000 kHz`，governor `performance`。
+
+#### 构建、CI 与许可
+
+- 新增 `0008`/`0009` 补丁，让 `tools/cmake` 与 toolchain gcc 使用
+  `HOSTCC`/`HOSTCXX`，真正命中 ccache。
+- CI 优化：构建改为仅手动触发（移除每周 schedule 与 push 自动构建）；
+  磁盘清理改为可用空间低于 40 GiB 才执行；新增 host 工具/
+  toolchain 缓存并按需恢复；ccache key 纳入 `patches/`、`files/`、
+  `packages/`、`apply.sh`、`feeds.conf` 与上游 `Makefile`/workflow；
+  `mode=packages` 改用 `make prepare`；补充 ccache 统计输出。
+- 采用 `MITNC-1.0`（仅本仓原创部分），新增 `LICENSE`、
+  `LICENSES/GPL-2.0.txt` 与 `NOTICE`；上游 GPL-2.0 补丁及第三方代码
+  保留原许可。
+- README 精简为项目简介与 GitHub Actions / 本地编译说明。
+
+### 验证
+
+- 构建 run `50730733293`：`main` @ `2584ed7`，`mode=firmware`、
+  `publish=true`，成功（约 42m15s），生成正式 Release
+  `zn-m2-2026.12.21-0449`（2026-12-21T05:30:44Z）。
+- 镜像大小与 SHA256 已与 GitHub Release asset digest 核对一致。
+- manifest 关键包：
+  `kmod-mac80211` / `kmod-ath11k` `6.18.68.7.2-r22`、
+  `ath11k-firmware-ipq6018 2024.10.14~15f05012-r2`、
+  `wpad-basic-mbedtls 2026.12.03~96e58eab-r5`、
+  `dnsmasq-full 2.93-r23`、`kmod-zram` / `kmod-tcp-bbr`
+  `6.18.68-r1`、`kmod-rkp-ipid 6.18.68-r2`；`kmod-ath` 已不存在。
+- 1.8 GHz 调频已在实机同内核固件（OpenWrt SNAPSHOT `r0-c63fe05`，
+  Linux `6.18.68`）验证；本 Release 镜像本身未另行实机刷入。
+
+### 已知限制
+
+- `980`/`981`（ath11k）与 `306`（mac80211）均来自尚未合入的 OpenWrt PR，
+  收益数据来自 PR 的 IPQ9574/QCN9074 444MB 平台，本仓未在 ZN-M2 上做
+  A/B 实测；`981` 与 957 小环叠加后收益有限。
+- `0010` psock 上限为 kernel 6.18 pending 补丁，默认值 16 MiB/64 MiB；
+  如需针对具体负载调整，可在运行时写对应 sysctl。
+- CPU 1.8 GHz 解锁未改电压（硬件固定 SMPS），只开放 OPP 档位；实际频率
+  由 governor 决定，仓库不修改 `/etc/rc.local`。
+
 ## 2026.12.14-1137
 
 - Release：<https://github.com/lhxyzCJ/zn-m2-openwrt/releases/tag/zn-m2-2026.12.14-1137>
