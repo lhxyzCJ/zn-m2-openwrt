@@ -398,6 +398,42 @@ jobs:
             （同一次构建、同一内核 config hash、同一签名 key，故 kmod 也能装）。
             `zn-m2-packages-*.tar.gz` 是同内容的打包件，供离线取用。
 
+      # 与发 Release 同步执行：只保留最新 3 个，Draft / Pre-release 一并计入。
+      # 本次刚建的 Release 按 createdAt 必为最新，天然落在保留区内，无需特判。
+      - name: 只保留最新 3 个 Release
+        if: steps.meta.outputs.mode == 'firmware' && env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # --limit 1000 一次拉全，避免默认 30 条分页漏掉更旧的 Release。
+          # 以 createdAt 为主序、tagName 为次序，reverse 成最新在前；前 3 个保留，其余待删。
+          # 列表获取/排序失败直接让步骤失败。
+          victims=$(gh release list --limit 1000 --json tagName,createdAt \
+            --jq 'sort_by([.createdAt, .tagName]) | reverse | .[3:] | .[].tagName') || {
+            echo "::error::获取 Release 列表失败，不做清理"
+            exit 1
+          }
+          if [ -z "$victims" ]; then
+            echo "Release 总数不超过 3 个，无需清理"
+            exit 0
+          fi
+          # 单条删除失败继续清理其余旧 Release，最后统一非零退出（避免一条卡住全部清理）。
+          failed=0
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            if gh release delete "$tag" --yes --cleanup-tag; then
+              echo "已删除旧 Release: $tag"
+            else
+              echo "::warning::删除 Release 失败: $tag"
+              failed=1
+            fi
+          done <<< "$victims"
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::存在删除失败的旧 Release"
+            exit 1
+          fi
+
       # 放在上传/Release 之后，缓存打包失败只告警不影响产物与发布。
       - name: 准备 host 工具与 toolchain 缓存
         if: steps.toolchain-cache.outputs.cache-hit != 'true'
