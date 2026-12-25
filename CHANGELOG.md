@@ -1,5 +1,13 @@
 # ZN-M2 固件 Changelog
 
+## 2026.12.26
+
+### 变更
+
+- 本仓原创部分迁移至 `MITNC-1.1`（MIT + No Capture License），同步更新
+  `LICENSE`、`NOTICE` 与 `README.md`；上游 GPL-2.0 补丁及第三方代码保留
+  原许可。
+
 ## 2026.12.21-0449
 
 - Release：<https://github.com/lhxyzCJ/zn-m2-openwrt/releases/tag/zn-m2-2026.12.21-0449>

@@ -36,6 +36,6 @@ make -j"$(nproc)" download && make -j"$(nproc)" V=s
 ## 许可证
 
 本仓原创部分（`.github/`、`.gitignore`、`apply.sh`、`configs/`、`README.md`、
-`CHANGELOG.md`、`files/rootfs/`）采用 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE
+`CHANGELOG.md`、`files/rootfs/`）采用 [MITNC-1.1](LICENSE)（MIT + No Capture
 License）；上游衍生文件（`patches/`、`files/package/kernel/mac80211/patches/`、
 `packages/rkp-ipid/`、`refs/` 等）保留原许可证，范围详见 [NOTICE](NOTICE)。
